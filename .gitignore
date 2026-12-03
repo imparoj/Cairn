@@ -1,0 +1,14 @@
+# The shared workspace: accounts, password hashes, sessions and everyone's data
+data/
+
+# Demo databases are generated on first run (python3 demo/build_demo.py)
+demo/*.db
+demo/*.db-*
+demo/*.building
+
+# Local tooling and OS files
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
+*.tmp

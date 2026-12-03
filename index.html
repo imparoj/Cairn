@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cairn · Data Governance</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='26' rx='12' ry='4' fill='%230f6e6a'/%3E%3Cellipse cx='16' cy='17.5' rx='8.5' ry='3.6' fill='%2313908a'/%3E%3Cellipse cx='16' cy='10' rx='5' ry='3' fill='%2357b8b2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css?v=16">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="#/home">
+        <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>
+        <span>Cairn</span>
+      </a>
+      <nav id="nav"></nav>
+      <div class="side-foot">Harbor Outfitters · demo workspace</div>
+    </aside>
+    <header class="topbar">
+      <div class="gsearch">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"/></svg>
+        <input id="gsearch" autocomplete="off" placeholder="Search assets, terms, tables, reports…  ( / )">
+        <div id="gsuggest" class="suggest hidden"></div>
+      </div>
+      <button class="btn primary" data-act="new-asset">+ Create</button>
+      <div class="bellwrap" id="bellWrap">
+        <button class="bell" data-act="bell" aria-label="Notifications"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg><span id="bellCount" class="bell-n hidden"></span></button>
+        <div id="bellMenu" class="bell-menu hidden"></div>
+      </div>
+      <label class="usersel" title="Acting as">
+        <span id="userAvatar" class="avatar"></span>
+        <select id="userSel" aria-label="Acting as user"></select>
+      </label>
+    </header>
+    <main id="main"></main>
+  </div>
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card" id="modalCard"></div></div>
+  <div id="toast" class="toast"></div>
+  <input type="file" id="importFile" accept="application/json" hidden>
+  <script src="seed.js?v=16"></script>
+  <script src="defaults.js?v=16"></script>
+  <script src="app.js?v=16"></script>
+</body>
+</html>

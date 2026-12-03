@@ -1,0 +1,430 @@
+"""Cairn persistence: one SQLite database holding the shared workspace, accounts,
+sessions, connections and the audit log, plus an FTS5 search index over assets.
+
+The workspace is stored item by item (collection + id -> JSON) with a global
+revision counter, so clients can fetch only what changed since their last sync.
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import threading
+from contextlib import contextmanager
+import time
+from datetime import datetime, timedelta, timezone
+
+COLLECTIONS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity',
+               'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows']
+CAPS = {'activity': 400, 'notifications': 600, 'snapshots': 90}
+ROLES = ['viewer', 'editor', 'steward', 'admin']
+ROLE_LABEL = {'viewer': 'Viewer', 'editor': 'Editor', 'steward': 'Steward', 'admin': 'Admin'}
+PBKDF2_ROUNDS = 240_000
+SESSION_DAYS = 7
+
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS items (coll TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, updated_by TEXT, updated_at TEXT, PRIMARY KEY (coll, id));
+CREATE INDEX IF NOT EXISTS items_rev ON items(rev);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, user_id TEXT UNIQUE, email TEXT UNIQUE COLLATE NOCASE,
+  salt TEXT, pw TEXT, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT, last_login TEXT);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, created_at TEXT, expires_at TEXT);
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, name TEXT, kind TEXT, config TEXT, database_asset TEXT,
+  owner TEXT, created_at TEXT, last_scan TEXT, last_status TEXT, last_summary TEXT);
+CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT, token_hash TEXT UNIQUE, prefix TEXT,
+  created_at TEXT, last_used TEXT, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, name, path, type, body, tokenize='porter unicode61');
+'''
+
+
+def now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
+
+
+def new_id(prefix):
+    return prefix + '_' + secrets.token_hex(4)
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with self.db() as c:
+            cols = [r[1] for r in c.execute('PRAGMA table_info(search)')]
+            if cols and 'path' not in cols:  # index layout from an older version: rebuild it
+                c.execute('DROP TABLE search')
+            c.executescript(SCHEMA)
+            if not c.execute('SELECT 1 FROM search LIMIT 1').fetchone():
+                self._index(c, self.load_items(c, 'assets'))
+
+    def raw(self):
+        c = sqlite3.connect(self.path, timeout=15)
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA journal_mode=WAL')
+        return c
+
+    @contextmanager
+    def db(self):
+        c = self.raw()
+        try:
+            yield c
+            c.commit()
+        finally:
+            c.close()
+
+    # ---------- meta ----------
+    def meta(self, c, k, default=None):
+        r = c.execute('SELECT v FROM meta WHERE k=?', (k,)).fetchone()
+        return r[0] if r else default
+
+    def set_meta(self, c, k, v):
+        c.execute('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', (k, str(v)))
+
+    def rev(self, c=None):
+        if c is None:
+            with self.db() as c2:
+                return int(self.meta(c2, 'rev', 0))
+        return int(self.meta(c, 'rev', 0))
+
+    # ---------- workspace ----------
+    def is_empty(self):
+        with self.db() as c:
+            return not c.execute('SELECT 1 FROM items WHERE coll="assets" AND deleted=0 LIMIT 1').fetchone()
+
+    def load_items(self, c, coll):
+        return [json.loads(r['data']) for r in c.execute('SELECT data FROM items WHERE coll=? AND deleted=0 ORDER BY seq', (coll,))]
+
+    def workspace(self, user_id=None):
+        """The whole workspace as the client expects it (notifications filtered to the user),
+        plus the revision of every item for optimistic concurrency."""
+        with self.db() as c:
+            out = {'version': int(self.meta(c, 'schema', 3) or 3)}
+            revs = {}
+            for coll in COLLECTIONS:
+                items, rv = [], {}
+                for r in c.execute('SELECT id, data, rev FROM items WHERE coll=? AND deleted=0 ORDER BY seq', (coll,)):
+                    d = json.loads(r['data'])
+                    if coll == 'notifications' and user_id and d.get('user') != user_id:
+                        continue
+                    items.append(d)
+                    rv[r['id']] = r['rev']
+                out[coll] = items
+                revs[coll] = rv
+            out['views'] = {v['id']: v.get('list', []) for v in out['views']}
+            return out, self.rev(c), revs
+
+    def collections(self, names):
+        """Read-only snapshot of some collections as lists (server-side logic)."""
+        with self.db() as c:
+            return {n: self.load_items(c, n) for n in names}
+
+    def changes_since(self, since, user_id=None):
+        with self.db() as c:
+            rows = c.execute('SELECT coll, id, data, deleted, rev, updated_by FROM items WHERE rev>? ORDER BY seq', (since,)).fetchall()
+            out, revs = {}, {}
+            for r in rows:
+                d = json.loads(r['data'])
+                if r['coll'] == 'notifications' and user_id and d.get('user') != user_id:
+                    continue
+                bucket = out.setdefault(r['coll'], {'upsert': [], 'delete': [], 'by': {}})
+                if r['deleted']:
+                    bucket['delete'].append(r['id'])
+                else:
+                    bucket['upsert'].append(d)
+                    bucket['by'][r['id']] = r['updated_by']
+                    revs.setdefault(r['coll'], {})[r['id']] = r['rev']
+            return out, self.rev(c), revs
+
+    def item_revs(self, c, coll, ids):
+        if not ids:
+            return {}
+        q = ','.join('?' * len(ids))
+        return {r['id']: (r['rev'], json.loads(r['data']) if not r['deleted'] else None, r['updated_by'])
+                for r in c.execute(f'SELECT id, rev, data, deleted, updated_by FROM items WHERE coll=? AND id IN ({q})', (coll, *ids))}
+
+    def get(self, coll, item_id):
+        with self.db() as c:
+            r = c.execute('SELECT data FROM items WHERE coll=? AND id=? AND deleted=0', (coll, item_id)).fetchone()
+            return json.loads(r['data']) if r else None
+
+    def write(self, changes, actor, c=None):
+        """Apply {coll: {'upsert': [items], 'delete': [ids]}} atomically. Returns the new revision."""
+        own = c is None
+        with self.lock:
+            if own:
+                c = self.raw()
+            try:
+                rev = self.rev(c) + 1
+                seq = int(self.meta(c, 'seq', 0))
+                ts = now()
+                touched_assets = []
+                for coll, ch in changes.items():
+                    if coll not in COLLECTIONS:
+                        continue
+                    for item in ch.get('upsert', []):
+                        iid = str(item['id'])
+                        data = json.dumps(item, separators=(',', ':'), ensure_ascii=False)
+                        cur = c.execute('UPDATE items SET data=?, rev=?, deleted=0, updated_by=?, updated_at=? WHERE coll=? AND id=?',
+                                        (data, rev, actor, ts, coll, iid))
+                        if not cur.rowcount:
+                            seq += 1
+                            c.execute('INSERT INTO items(coll,id,data,rev,seq,updated_by,updated_at) VALUES(?,?,?,?,?,?,?)',
+                                      (coll, iid, data, rev, seq, actor, ts))
+                        if coll == 'assets':
+                            touched_assets.append(item)
+                    for iid in ch.get('delete', []):
+                        c.execute('UPDATE items SET deleted=1, rev=?, updated_by=?, updated_at=? WHERE coll=? AND id=?',
+                                  (rev, actor, ts, coll, str(iid)))
+                        if coll == 'assets':
+                            c.execute('DELETE FROM search WHERE id=?', (str(iid),))
+                    if coll in CAPS:
+                        self._cap(c, coll, rev, actor, ts)
+                if touched_assets:
+                    self._index(c, touched_assets)
+                self.set_meta(c, 'rev', rev)
+                self.set_meta(c, 'seq', seq)
+                if own:
+                    c.commit()
+                return rev
+            finally:
+                if own:
+                    c.close()
+
+    def _cap(self, c, coll, rev, actor, ts):
+        cap = CAPS[coll]
+        order = 'json_extract(data,"$.date")' if coll == 'snapshots' else 'json_extract(data,"$.at")'
+        extra = c.execute(f'SELECT id FROM items WHERE coll=? AND deleted=0 ORDER BY {order} DESC LIMIT -1 OFFSET ?', (coll, cap)).fetchall()
+        for r in extra:
+            c.execute('UPDATE items SET deleted=1, rev=?, updated_by=?, updated_at=? WHERE coll=? AND id=?', (rev, actor, ts, coll, r['id']))
+
+    def replace_workspace(self, doc, actor):
+        """Load a complete workspace document (bootstrap, reset or import)."""
+        with self.lock, self.db() as c:
+            c.execute('UPDATE items SET deleted=1, rev=? WHERE deleted=0', (self.rev(c) + 1,))
+            c.execute('DELETE FROM search')
+            changes = {}
+            for coll in COLLECTIONS:
+                val = doc.get(coll) or ([] if coll != 'views' else {})
+                if coll == 'views':
+                    val = [{'id': k, 'list': v} for k, v in val.items()]
+                if coll == 'snapshots':
+                    val = [dict(s, id=s.get('id') or s['date']) for s in val]
+                changes[coll] = {'upsert': [x for x in val if isinstance(x, dict) and x.get('id') is not None]}
+            self.set_meta(c, 'schema', doc.get('version', 3))
+            rev = self.write(changes, actor, c)
+            c.commit()
+            return rev
+
+    # ---------- search ----------
+    def _index(self, c, assets):
+        doms = {d['id']: d.get('name', '') for d in self.load_items(c, 'domains')}
+        for a in assets:
+            c.execute('DELETE FROM search WHERE id=?', (a['id'],))
+            name = a.get('name', '')
+            leaf = name.rsplit('.', 1)[-1] if a.get('type') == 'Column' else name
+            attrs = a.get('attrs') or {}
+            own = f'{leaf} {leaf.replace("_", " ").replace(".", " ")} {attrs.get("Synonyms", "")}'
+            path = name.replace('.', ' ').replace('_', ' ')
+            body = ' '.join([a.get('description') or '', ' '.join(f'{k} {v}' for k, v in attrs.items()), ' '.join(a.get('classifications') or []), doms.get(a.get('domainId'), '')])
+            c.execute('INSERT INTO search(id, name, path, type, body) VALUES(?,?,?,?,?)', (a['id'], own, path, a.get('type', ''), body))
+
+    def reindex(self):
+        with self.lock, self.db() as c:
+            c.execute('DELETE FROM search')
+            self._index(c, self.load_items(c, 'assets'))
+            c.commit()
+
+    def search(self, text, limit=40):
+        words = [w for w in ''.join(ch if ch.isalnum() else ' ' for ch in text.lower()).split() if w]
+        if not words:
+            return []
+        q = ' '.join(f'"{w}"*' for w in words)
+        with self.db() as c:
+            try:
+                rows = c.execute('''SELECT id, name, bm25(search, 0, 8.0, 1.2, 1.0, 1.0) AS score,
+                    snippet(search, 4, '[', ']', '…', 12) AS snip FROM search WHERE search MATCH ? ORDER BY score LIMIT ?''', (q, max(limit, 200))).fetchall()
+            except sqlite3.OperationalError:
+                return []
+            want = ' '.join(words)
+            exact = lambda r: 0 if (r['name'].lower().replace('_', ' ') + ' ').startswith(f'{want} {want} ') else 1  # the asset's own name equals the query
+            rows = sorted(rows, key=lambda r: (exact(r), r['score']))[:limit]
+            return [{'id': r['id'], 'score': round(-r['score'], 3), 'snippet': r['snip']} for r in rows]
+
+    # ---------- accounts & sessions ----------
+    @staticmethod
+    def hash_pw(pw, salt):
+        return hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), PBKDF2_ROUNDS).hex()
+
+    def create_account(self, user_id, email, password, role, c=None):
+        if role not in ROLES:
+            raise ValueError('Unknown role')
+        salt = secrets.token_hex(16)
+        own = c is None
+        c = c or self.raw()
+        try:
+            aid = new_id('ac')
+            c.execute('INSERT INTO accounts(id,user_id,email,salt,pw,role,active,created_at) VALUES(?,?,?,?,?,?,1,?)',
+                      (aid, user_id, email.strip().lower(), salt, self.hash_pw(password, salt), role, now()))
+            if own:
+                c.commit()
+            return aid
+        finally:
+            if own:
+                c.close()
+
+    def accounts(self):
+        with self.db() as c:
+            return [dict(r) for r in c.execute('SELECT id, user_id, email, role, active, created_at, last_login FROM accounts ORDER BY created_at')]
+
+    def account(self, account_id):
+        with self.db() as c:
+            r = c.execute('SELECT id, user_id, email, role, active FROM accounts WHERE id=?', (account_id,)).fetchone()
+            return dict(r) if r else None
+
+    def update_account(self, account_id, **fields):
+        allowed = {k: v for k, v in fields.items() if k in ('role', 'active')}
+        with self.db() as c:
+            for k, v in allowed.items():
+                c.execute(f'UPDATE accounts SET {k}=? WHERE id=?', (v, account_id))
+            if 'password' in fields:
+                salt = secrets.token_hex(16)
+                c.execute('UPDATE accounts SET salt=?, pw=? WHERE id=?', (salt, self.hash_pw(fields['password'], salt), account_id))
+            if allowed.get('active') == 0 or 'password' in fields:
+                c.execute('DELETE FROM sessions WHERE account_id=?', (account_id,))
+            c.commit()
+
+    def check_login(self, email, password):
+        with self.db() as c:
+            r = c.execute('SELECT * FROM accounts WHERE email=?', ((email or '').strip().lower(),)).fetchone()
+            if not r:
+                self.hash_pw(password or '', '00' * 16)  # equalize timing for unknown emails
+                return None
+            ok = hmac.compare_digest(self.hash_pw(password or '', r['salt']), r['pw'])
+            if not ok or not r['active']:
+                return None
+            c.execute('UPDATE accounts SET last_login=? WHERE id=?', (now(), r['id']))
+            c.commit()
+            return dict(r)
+
+    def new_session(self, account_id):
+        token = secrets.token_urlsafe(32)
+        exp = (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).isoformat()
+        with self.db() as c:
+            c.execute('DELETE FROM sessions WHERE expires_at < ?', (datetime.now(timezone.utc).isoformat(),))
+            c.execute('INSERT INTO sessions VALUES(?,?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), account_id, now(), exp))
+            c.commit()
+        return token
+
+    def session_account(self, token):
+        if not token:
+            return None
+        with self.db() as c:
+            r = c.execute('''SELECT a.id, a.user_id, a.email, a.role, a.active, s.expires_at FROM sessions s JOIN accounts a ON a.id=s.account_id
+                             WHERE s.token_hash=?''', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            if not r or not r['active'] or r['expires_at'] < datetime.now(timezone.utc).isoformat():
+                return None
+            return dict(r)
+
+    def end_session(self, token):
+        with self.db() as c:
+            c.execute('DELETE FROM sessions WHERE token_hash=?', (hashlib.sha256((token or '').encode()).hexdigest(),))
+            c.commit()
+
+    # ---------- API tokens (for scripts and integrations) ----------
+    def create_token(self, account_id, name):
+        token = 'cairn_' + secrets.token_urlsafe(32)
+        tid = new_id('tok')
+        with self.db() as c:
+            c.execute('INSERT INTO api_tokens(id,account_id,name,token_hash,prefix,created_at) VALUES(?,?,?,?,?,?)',
+                      (tid, account_id, name[:80], hashlib.sha256(token.encode()).hexdigest(), token[:12], now()))
+        return tid, token
+
+    def tokens(self, account_id):
+        with self.db() as c:
+            return [dict(r) for r in c.execute('SELECT id, name, prefix, created_at, last_used FROM api_tokens WHERE account_id=? AND revoked=0 ORDER BY created_at DESC', (account_id,))]
+
+    def revoke_token(self, token_id, account_id):
+        with self.db() as c:
+            return c.execute('UPDATE api_tokens SET revoked=1 WHERE id=? AND account_id=?', (token_id, account_id)).rowcount
+
+    def token_account(self, token):
+        if not token or not token.startswith('cairn_'):
+            return None
+        with self.db() as c:
+            r = c.execute('''SELECT a.id, a.user_id, a.email, a.role, a.active, t.id AS token_id FROM api_tokens t JOIN accounts a ON a.id=t.account_id
+                             WHERE t.token_hash=? AND t.revoked=0''', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            if not r or not r['active']:
+                return None
+            c.execute('UPDATE api_tokens SET last_used=? WHERE id=?', (now(), r['token_id']))
+            return dict(r)
+
+    def account_by_email(self, email):
+        with self.db() as c:
+            r = c.execute('SELECT id, user_id, email, role, active FROM accounts WHERE email=?', ((email or '').strip().lower(),)).fetchone()
+            return dict(r) if r else None
+
+    # ---------- audit ----------
+    def audit(self, actor, action, target='', detail=''):
+        with self.db() as c:
+            c.execute('INSERT INTO audit(at,actor,action,target,detail) VALUES(?,?,?,?,?)',
+                      (now(), actor, action, target, detail if isinstance(detail, str) else json.dumps(detail)))
+            c.commit()
+
+    def audit_log(self, limit=200):
+        with self.db() as c:
+            return [dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT ?', (limit,))]
+
+    # ---------- connections ----------
+    def connections(self):
+        with self.db() as c:
+            out = []
+            for r in c.execute('SELECT * FROM connections ORDER BY created_at'):
+                d = dict(r)
+                d['config'] = json.loads(d['config'] or '{}')
+                d['last_summary'] = json.loads(d['last_summary'] or 'null')
+                out.append(d)
+            return out
+
+    def connection(self, cid):
+        return next((x for x in self.connections() if x['id'] == cid), None)
+
+    def save_connection(self, conn):
+        with self.db() as c:
+            c.execute('''INSERT INTO connections(id,name,kind,config,database_asset,owner,created_at,last_scan,last_status,last_summary)
+                         VALUES(:id,:name,:kind,:config,:database_asset,:owner,:created_at,:last_scan,:last_status,:last_summary)
+                         ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, config=excluded.config,
+                         database_asset=excluded.database_asset, owner=excluded.owner, last_scan=excluded.last_scan,
+                         last_status=excluded.last_status, last_summary=excluded.last_summary''',
+                      dict(conn, config=json.dumps(conn.get('config') or {}), last_summary=json.dumps(conn.get('last_summary')),
+                           created_at=conn.get('created_at') or now(), last_scan=conn.get('last_scan'), last_status=conn.get('last_status'),
+                           database_asset=conn.get('database_asset'), owner=conn.get('owner')))
+            c.commit()
+
+    def delete_connection(self, cid):
+        with self.db() as c:
+            c.execute('DELETE FROM connections WHERE id=?', (cid,))
+            c.commit()
+
+
+class RateLimiter:
+    """Allows `n` failures per key per `window` seconds."""
+    def __init__(self, n=5, window=300):
+        self.n, self.window, self.hits, self.lock = n, window, {}, threading.Lock()
+
+    def blocked(self, key):
+        with self.lock:
+            t = time.time()
+            self.hits[key] = [x for x in self.hits.get(key, []) if t - x < self.window]
+            return len(self.hits[key]) >= self.n
+
+    def fail(self, key):
+        with self.lock:
+            self.hits.setdefault(key, []).append(time.time())
+
+    def clear(self, key):
+        with self.lock:
+            self.hits.pop(key, None)

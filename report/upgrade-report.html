@@ -1,0 +1,258 @@
+<title>Cairn Platform Upgrade</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: a narrow reading column with Cairn's teal identity; tables and the flow diagram scroll inside their own boxes. */
+  :root {
+    --bg: #f4f6f7; --surface: #ffffff; --surface-2: #eef2f3; --border: #dde4e7; --text: #15212a; --muted: #566673; --faint: #8796a2;
+    --accent: #0f6e6a; --accent-soft: #e2f1f0; --side: #0c2a2e; --side-text: #cfe3e2;
+    --ok: #1d7f47; --ok-soft: #e3f3e9; --warn: #9a6512; --warn-soft: #fbf0db; --bad: #b83a2a; --bad-soft: #fbe6e2;
+    --display: "Space Grotesk", "Inter", system-ui, sans-serif; --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0f1518; --surface: #161e22; --surface-2: #1c262b; --border: #283439; --text: #e3ebee; --muted: #9db0b8; --faint: #6f838c;
+    --accent: #2fb3aa; --accent-soft: #143331; --side: #0a1416; --side-text: #b9d3d1;
+    --ok: #4cc27f; --ok-soft: #13301f; --warn: #e0a84a; --warn-soft: #33270f; --bad: #f07a68; --bad-soft: #3a1a15; color-scheme: dark; } }
+  :root[data-theme="dark"] {
+    --bg: #0f1518; --surface: #161e22; --surface-2: #1c262b; --border: #283439; --text: #e3ebee; --muted: #9db0b8; --faint: #6f838c;
+    --accent: #2fb3aa; --accent-soft: #143331; --side: #0a1416; --side-text: #b9d3d1;
+    --ok: #4cc27f; --ok-soft: #13301f; --warn: #e0a84a; --warn-soft: #33270f; --bad: #f07a68; --bad-soft: #3a1a15; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.6 var(--body); }
+  a { color: var(--accent); }
+  code { font: 12.5px var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  .band { background: var(--side); color: var(--side-text); margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: calc(env(safe-area-inset-top, 0px) + 40px); padding-bottom: 36px; }
+  .wrap { max-width: 920px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 15px var(--display); color: #fff; letter-spacing: .01em; }
+  h1 { font: 700 clamp(30px, 5vw, 44px)/1.1 var(--display); color: #fff; margin: 18px 0 10px; letter-spacing: -.02em; text-wrap: balance; }
+  .lede { max-width: 64ch; margin: 0; font-size: 16px; }
+  .status { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.14); }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: #4cc27f; }
+  .chip.pending i { background: #e0a84a; }
+  main { padding-block: 28px 56px; display: flex; flex-direction: column; gap: 40px; }
+  h2 { font: 600 22px/1.25 var(--display); margin: 0 0 6px; letter-spacing: -.01em; text-wrap: balance; }
+  .kicker { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin: 0 0 4px; }
+  section > p { color: var(--muted); max-width: 66ch; margin: 0 0 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .cap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .cap h3 { font: 600 16px var(--display); margin: 0; }
+  .cap .was { font-size: 12.5px; color: var(--faint); }
+  .cap .now { font-size: 14px; margin: 0; }
+  .cap .where { font-size: 12px; color: var(--muted); margin-top: auto; }
+  .flow { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .flow svg { display: block; min-width: 760px; width: 100%; height: auto; }
+  .flow text { font-family: var(--body); }
+  .tbl { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.bad { background: var(--bad-soft); color: var(--bad); } .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .bar { height: 6px; border-radius: 3px; background: var(--surface-2); position: relative; margin-top: 6px; min-width: 120px; }
+  .bar b { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--ok); }
+  .bar b.bad { background: var(--bad); }
+  .bar s { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .55; }
+  .loop { border-left: 3px solid var(--accent); padding-left: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .loop.pending { border-left-color: var(--warn); }
+  .loop h3 { font: 600 18px var(--display); margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  ul.tight { margin: 0; padding-left: 20px; color: var(--muted); }
+  ul.tight li { margin: 3px 0; }
+  .note { background: var(--accent-soft); border-radius: 12px; padding: 14px 18px; font-size: 14px; }
+  footer { color: var(--faint); font-size: 13px; padding-bottom: 40px; }
+</style>
+
+<header class="band"><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
+  <h1>From browser demo to a working governance platform</h1>
+  <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip">Dec 2, 2026</span></div>
+</div></header>
+
+<div class="wrap"><main>
+
+<section>
+  <p class="kicker">What was built</p>
+  <h2>Six capabilities, all running against real data</h2>
+  <p>Everything runs on Python's standard library and plain JavaScript, with nothing to install. A demo CRM and warehouse are included, so the profiles, checks and lineage below come from real rows, not simulation.</p>
+  <div class="grid">
+    <div class="cap"><h3>Shared backend</h3><span class="was">Before: each browser kept its own copy</span><p class="now">One SQLite workspace on a Python server. Changes are saved item by item and reach every open browser within about 4 seconds. Simultaneous edits to the same item are refused rather than overwritten. Full-text search is ranked.</p><span class="where"><code>server/server.py</code> · <code>server/store.py</code></span></div>
+    <div class="cap"><h3>Connectors</h3><span class="was">Before: metadata typed in by hand</span><p class="now">Read-only SQLite, CSV-folder and PostgreSQL connectors. A scan harvests tables and columns, counts rows, profiles every column and flags schema changes to owners.</p><span class="where">Sources page · <code>server/sources.py</code></span></div>
+    <div class="cap"><h3>Sign-in and roles</h3><span class="was">Before: an "acting as" switcher</span><p class="now">Email sign-in with hashed passwords and lockout. Viewer, Editor, Steward and Admin roles are checked by the server on every change. Admins manage sign-ins; every action is in an audit log.</p><span class="where">Settings → Sign-ins &amp; roles</span></div>
+    <div class="cap"><h3>Live quality checks</h3><span class="was">Before: simulated scores</span><p class="now">Eight check types, from not-null to custom SQL, run against the source and record real failing-row counts. Test a check before saving it. A rule that starts failing opens an incident.</p><span class="where">Data Quality · rule form</span></div>
+    <div class="cap"><h3>Column lineage</h3><span class="was">Before: hand-drawn table links</span><p class="now">Cairn reads the SQL in views and model files and traces each output column back to the source columns and expression that produce it.</p><span class="where">Lineage → Columns</span></div>
+    <div class="cap"><h3>Ask Cairn</h3><span class="was">Before: none</span><p class="now">Answers "What breaks if…", "Where does … come from?", "Who owns …?" and "Is … reliable?" from lineage, contracts, rules, tiers and owners. Claude can word the answer, using only those facts.</p><span class="where">Ask Cairn · <code>server/assistant.py</code></span></div>
+  </div>
+</section>
+
+<section>
+  <p class="kicker">How it fits together</p>
+  <h2>One server, one workspace, read-only sources</h2>
+  <div class="flow" role="img" aria-label="Browsers sync with the Cairn server, which stores the workspace in SQLite, scans read-only sources, runs checks and answers questions.">
+    <svg viewBox="0 0 860 250">
+      <g font-size="13">
+        <rect x="10" y="80" width="170" height="90" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <text x="95" y="112" text-anchor="middle" font-weight="600" fill="var(--text)">Cairn app</text>
+        <text x="95" y="132" text-anchor="middle" fill="var(--muted)" font-size="12">in every browser</text>
+        <text x="95" y="150" text-anchor="middle" fill="var(--muted)" font-size="12">signed in, role-aware</text>
+        <rect x="300" y="30" width="250" height="190" rx="12" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="425" y="58" text-anchor="middle" font-weight="700" fill="var(--text)">Cairn server</text>
+        <text x="425" y="84" text-anchor="middle" fill="var(--muted)" font-size="12">sign-in · roles · audit log</text>
+        <text x="425" y="106" text-anchor="middle" fill="var(--muted)" font-size="12">sync with conflict checks</text>
+        <text x="425" y="128" text-anchor="middle" fill="var(--muted)" font-size="12">scans · profiles · SQL lineage</text>
+        <text x="425" y="150" text-anchor="middle" fill="var(--muted)" font-size="12">live quality checks</text>
+        <text x="425" y="172" text-anchor="middle" fill="var(--muted)" font-size="12">Ask Cairn</text>
+        <rect x="350" y="186" width="150" height="24" rx="6" fill="var(--surface)" stroke="var(--border)"/>
+        <text x="425" y="203" text-anchor="middle" fill="var(--text)" font-size="12">SQLite + search index</text>
+        <rect x="670" y="40" width="180" height="70" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <text x="760" y="70" text-anchor="middle" font-weight="600" fill="var(--text)">Data sources</text>
+        <text x="760" y="90" text-anchor="middle" fill="var(--muted)" font-size="12">SQLite · CSV · PostgreSQL</text>
+        <rect x="670" y="140" width="180" height="70" rx="10" fill="var(--surface-2)" stroke="var(--border)"/>
+        <text x="760" y="170" text-anchor="middle" font-weight="600" fill="var(--text)">Claude (optional)</text>
+        <text x="760" y="190" text-anchor="middle" fill="var(--muted)" font-size="12">words answers from facts</text>
+      </g>
+      <g stroke="var(--accent)" stroke-width="2" fill="none">
+        <path d="M180 112 H296"/><path d="M296 138 H180"/>
+        <path d="M550 75 H666" stroke-dasharray="5 4"/>
+        <path d="M550 175 H666" stroke-dasharray="5 4"/>
+      </g>
+      <g fill="var(--accent)"><path d="M296 107 l8 5 -8 5z"/><path d="M184 133 l-8 5 8 5z"/><path d="M666 70 l8 5 -8 5z"/><path d="M666 170 l8 5 -8 5z"/></g>
+      <g font-size="11.5" fill="var(--muted)"><text x="238" y="104" text-anchor="middle">changes</text><text x="238" y="156" text-anchor="middle">others' edits, every 4s</text>
+        <text x="608" y="66" text-anchor="middle">read-only</text><text x="608" y="166" text-anchor="middle">facts only</text></g>
+    </svg>
+  </div>
+</section>
+
+<section>
+  <p class="kicker">Live results</p>
+  <h2>What the first real checks found</h2>
+  <p>The demo CRM has defects planted in it. These are the results from running each rule against the actual rows. The dark tick on each bar marks the rule's pass threshold.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Rule</th><th>Result</th><th>Failing rows</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Email format is valid<br><code>crm.customers.email</code></td><td class="num">97.16%<div class="bar"><b class="bad" style="width:97.16%"></b><s style="left:98%"></s></div></td><td class="num">142 of 5,003</td><td><span class="pill bad">Failing</span></td></tr>
+      <tr><td>customer_id is unique<br><code>crm.customers.customer_id</code></td><td class="num">99.94%<div class="bar"><b class="bad" style="width:99.94%"></b><s style="left:calc(100% - 2px)"></s></div></td><td class="num">3 duplicates</td><td><span class="pill bad">Failing</span></td></tr>
+      <tr><td>net_amount is populated<br><code>analytics.fact_sales.net_amount</code></td><td class="num">99.58%<div class="bar"><b style="width:99.58%"></b><s style="left:99%"></s></div></td><td class="num">164 of 39,089</td><td><span class="pill ok">Passing</span></td></tr>
+      <tr><td>Date of birth in plausible range<br><code>crm.customers.date_of_birth</code></td><td class="num">99.00%<div class="bar"><b style="width:99%"></b><s style="left:99%"></s></div></td><td class="num">50 of 5,003</td><td><span class="pill warn">At threshold</span></td></tr>
+      <tr><td>order_date not in the future<br><code>analytics.fact_sales.order_date</code></td><td class="num">99.99%<div class="bar"><b style="width:99.99%"></b><s style="left:99.9%"></s></div></td><td class="num">5 of 39,089</td><td><span class="pill ok">Passing</span></td></tr>
+      <tr><td>Revenue reconciles (custom SQL)<br><code>marts.revenue_monthly.net_revenue</code></td><td class="num">100.00%<div class="bar"><b style="width:100%"></b><s style="left:99.5%"></s></div></td><td class="num">—</td><td><span class="pill ok">Passing</span></td></tr>
+      <tr><td>Loaded within 24 hours<br><code>analytics.fact_sales</code></td><td class="num">100.00%<div class="bar"><b style="width:100%"></b><s style="left:95%"></s></div></td><td class="num">—</td><td><span class="pill ok">Passing</span></td></tr>
+    </tbody>
+  </table></div>
+  <p style="margin-top:12px">The scans harvested <b>3 sources</b>, <b>11 tables</b> and <b>75 columns</b>. Six SQL models produced <b>47 column-level lineage links</b>, one of them traced through a CTE.</p>
+</section>
+
+<section>
+  <p class="kicker">Revision loops</p>
+  <h2>Build, review, fix, publish — four times</h2>
+  <div class="loop">
+    <h3>Loop 1 <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">Built all six capabilities and the demo sources, then tested them through the API and in the browser:</p>
+    <ul class="tight">
+      <li>sign-in, including a wrong password</li>
+      <li>first-run setup and scans</li>
+      <li>live checks and column lineage</li>
+      <li>Ask Cairn</li>
+      <li>a Viewer session, and a second user's edit arriving live</li>
+      <li>edit conflicts and refused changes</li>
+      <li>plain-browser mode without the server</li>
+      <li>375px phone width</li>
+    </ul>
+    <div class="tbl"><table>
+      <thead><tr><th>Problem found</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td>452 rows wrongly flagged as future-dated: local date vs. UTC data</td><td>Date bounds are computed in UTC</td></tr>
+        <tr><td>Warehouse columns typed as TEXT (SQLite leaves computed columns untyped)</td><td>Infer the type from the data</td></tr>
+        <tr><td>"The email column" resolved to <code>email_normalized</code></td><td>Exact column-name match first, ranked by criticality</td></tr>
+        <tr><td>Hidden rule-form fields still showing</td><td>CSS rule for hidden fields</td></tr>
+        <tr><td>Lineage links crossing unrelated tables</td><td>Layered layout, so data flows strictly left to right</td></tr>
+        <tr><td>Blank trend chart after a rule's first run</td><td>"1 run so far" until there's a trend</td></tr>
+        <tr><td>Sign-in page referenced a missing README</td><td>README with setup, demo sign-ins and roles</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="loop" id="loop2" style="margin-top:24px">
+    <h3>Loop 2 <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">A second review of all six capabilities. Each one got an upgrade:</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Area</th><th>Gap found</th><th>Upgrade</th></tr></thead>
+      <tbody>
+        <tr><td><b>Backend</b></td><td>Searching "revenue" listed every <code>revenue_monthly</code> column before the <i>Net Revenue</i> term</td><td>The index weights an asset's own name and synonyms over its parent path, and exact names rank first. The catalog gains a "Best match" sort.</td></tr>
+        <tr><td><b>Connectors</b></td><td>Scans only ran when someone clicked; the CSV connector was untested</td><td>Scans can run every 15 minutes, hourly or daily, and re-run that source's checks. A CSV demo source is included; its first check caught a stray <code>tv</code> channel value.</td></tr>
+        <tr><td><b>Sign-in</b></td><td>People couldn't change their own password; no warning about the demo password</td><td>Change password (other sessions are signed out). A warning appears for anyone still on the demo password, and admins see a count.</td></tr>
+        <tr><td><b>Quality</b></td><td>Counts but no example values; recovered rules looked broken</td><td>Up to five failing values are shown, and withheld for personal columns. A recovered rule marks its incident "Passing again" and tells the assignee.</td></tr>
+        <tr><td><b>Column lineage</b></td><td>Couldn't read <code>WITH</code> (CTE) queries or follow a single column</td><td>Traces through chained CTEs, for example <code>ROUND(o.lifetime_net, 2) ⟵ SUM(f.net_amount)</code>. Click a column to light up its full path.</td></tr>
+        <tr><td><b>Ask Cairn</b></td><td>No privacy answers, and nothing about the workspace as a whole</td><td>"Does this report use personal data?", "Which personal data has no policy?" and "What is failing right now?"</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">Tested end to end:</p>
+    <ul class="tight">
+      <li>Rebuilt the warehouse with the new CTE model: 6 tables and 47 column links.</li>
+      <li>The scheduler scanned <code>crm_prod</code> on time and re-ran its 4 checks.</li>
+      <li>Password changes behave correctly.</li>
+      <li>Cairn refuses its own database as a source.</li>
+      <li>Every new or changed page fits a 375px phone screen.</li>
+    </ul>
+  </div>
+  <div class="loop" id="loop3" style="margin-top:24px">
+    <h3>Loop 3 · Hardening <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">No new governance features. This loop makes Cairn safe to build on and ready to deploy:</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Area</th><th>Before</th><th>Now</th></tr></thead>
+      <tbody>
+        <tr><td><b>Code layout</b></td><td>One 2,200-line <code>app.js</code></td><td>27 files in <code>src/</code>, joined automatically by a build step. The rebuilt file matches the original line for line.</td></tr>
+        <tr><td><b>Automated tests</b></td><td>None</td><td>62 tests covering lineage, checks, storage, roles, conflicts, the API, SSO and HTTPS. They run in about 15 seconds against real servers.</td></tr>
+        <tr><td><b>HTTPS</b></td><td>Not supported</td><td><code>--cert</code> and <code>--key</code> serve TLS 1.2+, with Secure cookies and HSTS. A setting covers proxies that handle HTTPS.</td></tr>
+        <tr><td><b>Single sign-on</b></td><td>Passwords only</td><td>OpenID Connect with PKCE for Okta, Entra ID, Google, Auth0 or Keycloak. Optional sign-ins for new people and email-domain limits.</td></tr>
+        <tr><td><b>Public API</b></td><td>Internal routes only</td><td>Revocable personal API tokens that act with the owner's role, and a documented <code>/api/v1</code> for assets, lineage, search, glossary, checks and incidents.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Problem found in review</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><b>Security:</b> another Cairn database could be added as a data source, exposing its password hashes through profiles. Caught by the new tests.</td><td>Cairn refuses any file that looks like a Cairn workspace, when added and every time it's opened.</td></tr>
+        <tr><td>Sign-in names squeezed to one letter</td><td>The sign-ins list gets its own full-width row.</td></tr>
+        <tr><td>Pages scrolled sideways by about 100px at window widths of 800–1100px</td><td>The main column and top bar now fit; checked at phone, tablet and desktop widths.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="loop" id="loop4" style="margin-top:24px">
+    <h3>Loop 4 · Data model &amp; workflows <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">This closes the biggest gap with Collibra: asset types, their details, relation types and approval flows are now configured in the app instead of fixed in code.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Capability</th><th>What admins can do now</th></tr></thead>
+      <tbody>
+        <tr><td><b>Asset types</b></td><td>Add types such as Pipeline, ML Model or Data Sharing Agreement, with a badge, color and group. Choose whether each needs approval, appears in the Glossary or can have lineage.</td></tr>
+        <tr><td><b>Details</b></td><td>Nine field kinds, from text and dates to choices, links and people. Required details block saving and review, and missing ones are flagged on the asset and counted per type.</td></tr>
+        <tr><td><b>Relation types</b></td><td>Custom relations limited to certain types, such as a Pipeline <i>produces</i> a Table. The dialog only offers what's allowed, and the server refuses anything else.</td></tr>
+        <tr><td><b>Workflows</b></td><td>Multi-step approval and certification. Each step goes to the steward, owner, reviewers, a role or named people, with "any one" or "all must approve" and a due date. In-flight requests keep their steps, decisions on someone's behalf are recorded, and requests can be withdrawn.</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">It ships with Pipeline and ML Model types and three workflows: Glossary approval, AI model review (steward, then privacy officer, then Data Office) and Certification.</p>
+    <p style="margin:0;color:var(--muted)">Verified with 71 automated tests (9 new), all passing, plus these runs in the browser:</p>
+    <ul class="tight">
+      <li>the full AI review and a certification</li>
+      <li>a new workflow built in the designer, where "all must approve" waited for every steward</li>
+      <li>a new asset type with required details</li>
+      <li>relation filtering</li>
+      <li>phone-width layouts</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <p class="kicker">Limits</p>
+  <h2>What this release does not do yet</h2>
+  <ul class="tight">
+    <li>Single sign-on supports OpenID Connect, not SAML. It was tested against a built-in mock identity provider, not a live Okta or Entra ID tenant.</li>
+    <li>The PostgreSQL connector is written to the standard <code>information_schema</code> but was not run against a live PostgreSQL server here.</li>
+    <li>Claude-written answers were not exercised: this machine has no Anthropic SDK or API key, so Ask Cairn used its built-in writer.</li>
+  </ul>
+</section>
+
+<div class="note"><b>Nothing was copied from OpenMetadata.</b> No code, schemas, text, icons or layouts were taken from it. Its feature list showed which capabilities a mature catalog has. Each one was then designed and written from scratch in Cairn's own style, colors and terms.</div>
+
+<footer>Cairn · Harbor Outfitters demo workspace · Full notes are in <code>FINDINGS.md</code> and <code>README.md</code>.</footer>
+</main></div>
