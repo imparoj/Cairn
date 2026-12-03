@@ -297,3 +297,53 @@ This loop closes the largest gap with Collibra. Cairn's asset types, relation ty
   - relation-type filtering
 - **Layout:** every new screen fits a phone screen.
 - **Cleanup:** I removed my test items afterwards and returned the demo ML model to Candidate.
+
+---
+
+# Part 5: The front door — an ask-first home page (Dec 3, 2026)
+
+Cairn now opens on a single question box, in the style of current AI tools, instead of a dashboard. The dashboard moved one click away, under **Overview**.
+
+## What the first page shows
+- A greeting, and one box that both **searches** and **asks**. Typing a name shows matching assets as you type; Enter on one opens it. A question plus Enter gets an answer.
+- Up to four suggestions picked for the person signed in:
+  - their waiting tasks
+  - a failing check on something they own or follow
+  - what changed in assets they follow
+  - a privacy question for stewards, or a lineage question for everyone else
+- A slim strip with three counts: your tasks (with how many are due soon), failing checks and active announcements. Each links to its page.
+- A link to the workspace overview.
+
+Asking turns the page into a conversation. Questions appear on the right and answers on the left, with the box pinned at the bottom; **New conversation** clears it. In conversation mode, type-ahead results open upward so they stay on screen.
+
+## What Ask Cairn learned
+| Question | Answer |
+|---|---|
+| "What's waiting for me?" | Your open tasks, with **Approve / Reject / Accept / Decline** buttons in the answer that work the same as on the Tasks page |
+| "What changed this week?" | Changes to assets you follow (or the whole workspace if you follow nothing), grouped by asset |
+| "Show me customer tables", "list PII columns", "which pipelines do we have" | A ranked search, filtered by asset type and classification |
+| "and who owns it?", "is it reliable?" | Follow-ups that reuse the asset from the previous answer |
+| Anything it can't place | A short guide to what you can ask |
+
+## Also changed
+- The navigation now starts with **Ask**, then **Overview**. The separate "Ask Cairn" page is folded into the front door; old links still work.
+- **Settings → Your preferences → Start page** lets each person open on Ask or Overview.
+- The top bar hides its search box on the front door, since the ask box does the same job.
+
+## Review findings, fixed
+- The tasks answer listed each task twice, once in the text and once as a row with buttons. The text is now a one-line summary.
+- An ownership question returned the full impact analysis. It now returns only the owner, steward and followers.
+- "1 people follow it" and "1 pipelines" were corrected.
+- The Overview icon looked too much like Domains & Products, so it has a new one.
+- In conversation mode, the type-ahead list opened off the bottom of the screen. It now opens upward.
+- With the search hidden, the "+ Create" button floated in the middle of the top bar. The top bar controls now stay together on the right.
+- The box's hint text was cut off on phones and has been shortened.
+
+## Verified
+- **Automated tests:** 72 pass. A new test covers the tasks, changes, search, PII-filter, follow-up, ownership and help answers. It also checks that "What's waiting for me?" returns only the signed-in person's tasks.
+- **In the browser:**
+  - suggestions, conversation, follow-ups and type-ahead
+  - approving a real workflow step from inside an answer, which moved the step on while staying on the page; the test request was withdrawn afterwards
+  - the start-page setting
+  - "Ask Cairn what this affects" from an asset page
+  - phone width for the front door, conversation and Overview

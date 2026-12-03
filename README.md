@@ -4,15 +4,17 @@
 
 It runs on Python's standard library and plain JavaScript, so there's nothing to install. Start it and sign in to a demo company with live databases, real quality checks and column-level lineage.
 
-![Cairn home page](docs/screenshots/home.jpg)
+![Cairn's front door: one box to ask or search](docs/screenshots/home.jpg)
+
+| Ask Cairn: "what breaks if I change this?" | Workspace overview |
+|---|---|
+| ![Ask Cairn](docs/screenshots/ask-cairn.jpg) | ![Overview](docs/screenshots/overview.jpg) |
 
 | Column-level lineage from SQL | Approval and certification workflows |
 |---|---|
 | ![Column lineage](docs/screenshots/column-lineage.jpg) | ![Workflows](docs/screenshots/workflows.jpg) |
 
-| Ask Cairn: "what breaks if I change this?" |
-|---|
-| ![Ask Cairn](docs/screenshots/ask-cairn.jpg) |
+**Start with a question.** Cairn opens on a single box. Type a name to jump straight to it, or ask something like "What breaks if I drop this column?", "What's waiting for me?" or "Show me PII columns". Answers come with buttons to approve a step, open lineage or announce a change right there. The full dashboard is one click away under Overview, and anyone can make it their start page in Settings.
 
 **Highlights**
 - **Catalog and glossary:** a searchable catalog and business glossary, with tiers, certification, owners, stewards, followers, votes and version history.
@@ -97,7 +99,7 @@ The server checks the role on every change, and the app hides controls the role 
   - Each result records the real number of failing rows.
   - A rule that starts failing opens an incident.
 - **Column lineage.** Open a table's Lineage tab and choose **Columns** to see how each column is derived. Hover a link to see its SQL expression.
-- **Ask Cairn.** Questions like "What breaks if I drop analytics.fact_sales.net_amount?" are answered from the catalog's own records:
+- **Ask Cairn** (the front door). Besides impact, lineage, ownership, quality and privacy, it answers "What's waiting for me?" (with Approve and Reject buttons in the answer), "What changed this week?", "Show me customer tables" or "list PII columns", and follow-ups such as "and who owns it?". Questions like "What breaks if I drop analytics.fact_sales.net_amount?" are answered from the catalog's own records:
   - lineage
   - contracts
   - quality rules

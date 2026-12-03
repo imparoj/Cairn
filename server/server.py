@@ -535,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
         if verb == 'GET' and p == '/api/search':
             return self.send(200, {'hits': store.search(q.get('q', ''), int(q.get('limit') or 40))})
         if verb == 'POST' and p == '/api/assistant':
-            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True))
+            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True), a['user_id'], data.get('contextAsset'))
             store.audit(a['email'], 'assistant.ask', res.get('asset') or '', (data.get('question') or '')[:200])
             return self.send(200, res)
         if verb == 'POST' and p == '/api/quality/run':

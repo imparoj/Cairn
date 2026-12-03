@@ -1,16 +1,16 @@
   /* ---------------- shell ---------------- */
   const NAV = [
-    ['home', 'Home'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
+    ['home', 'Ask', 'ask'], ['overview', 'Overview', 'overview'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
     ['lineage', 'Lineage'], ['quality', 'Data Quality'], ['policies', 'Policies & Privacy'], ['insights', 'Insights'], null,
-    ['sources', 'Sources'], ['ask', 'Ask Cairn'], ['tasks', 'Tasks'], ['model', 'Data model'], ['settings', 'Settings'],
+    ['sources', 'Sources'], ['tasks', 'Tasks'], ['model', 'Data model'], ['settings', 'Settings'],
   ];
   function renderNav(active) {
     const myOpen = db.tasks.filter((t) => t.status === 'Open' && t.assignee === db.currentUser).length;
     $('#nav').innerHTML = NAV.map((n) => {
       if (!n) return '<div class="sep"></div>';
-      const [k, l] = n;
+      const [k, l, icn] = n;
       const badge = k === 'tasks' && myOpen ? `<span class="badge">${myOpen}</span>` : '';
-      return `<a href="#/${k}" class="${k === active ? 'on' : ''}">${ic(k)}<span>${l}</span>${badge}</a>`;
+      return `<a href="#/${k}" class="${k === active ? 'on' : ''}">${ic(icn || k)}<span>${l}</span>${badge}</a>`;
     }).join('');
   }
   function renderUser() {
@@ -38,7 +38,8 @@
     const r = parts[0] || 'home';
     let html;
     switch (r) {
-      case 'home': html = vHome(); break;
+      case 'home': html = vFront(q); break;
+      case 'overview': html = vHome(); break;
       case 'catalog': html = vCatalog(q); break;
       case 'asset': html = vAsset(parts[1], parts[2] || 'overview', q); break;
       case 'glossary': html = vGlossary(q); break;
@@ -57,13 +58,14 @@
     }
     API.pendingRender = false;
     $('#main').innerHTML = html;
-    renderNav(r === 'asset' ? 'catalog' : r === 'product' ? 'domains' : r);
+    renderNav(r === 'asset' ? 'catalog' : r === 'product' ? 'domains' : r === 'ask' ? 'home' : r);
+    document.body.classList.toggle('front-page', r === 'home' || r === 'ask');
     renderUser();
     if (r === 'catalog') renderCat();
     if (r === 'glossary') renderGloss();
     if (r === 'sources') loadSources();
     if (r === 'settings' && API.on) loadSettingsExtras();
-    if (r === 'ask') autoAsk(q);
+    if (r === 'ask' || r === 'home') autoAsk(q);
     applyGates($('#main'));
     document.querySelectorAll('.lin-wrap').forEach((w) => {
       const f = w.querySelector('.ln-node.focus');

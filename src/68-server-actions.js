@@ -2,8 +2,9 @@
   const SERVER_ACTIONS = {
     logout: () => api('POST', '/api/logout', {}).finally(() => { location.hash = ''; location.reload(); }),
     'change-pw': () => openModal(`<form data-form="mypw" class="mform"><h2>Change your password</h2><label>Current password<input name="current" type="password" autocomplete="current-password" required></label><label>New password<input name="password" type="password" minlength="10" autocomplete="new-password" required><span class="faint small">At least 10 characters. Other devices will be signed out.</span></label>${mActions('Change password')}</form>`),
-    'ask-chip': (el) => { const i = $('.ask-form input'); if (i) i.value = el.dataset.q; ask(el.dataset.q); },
-    'ask-about': (el) => { const a = A(el.dataset.id); go(`#/ask?asset=${a.id}&q=${encodeURIComponent(`What breaks if I change ${a.name}?`)}`); },
+    'ask-chip': (el) => ask(el.dataset.q),
+    'ask-about': (el) => { const a = A(el.dataset.id); go(`#/home?asset=${a.id}&q=${encodeURIComponent(`What breaks if I change ${a.name}?`)}`); },
+    'ask-new': () => { ASK.items = []; ASK.context = null; ASK.auto = ''; history.replaceState(null, '', '#/home'); render(); const b = $('#askq'); if (b) b.focus(); },
     'src-add': () => sourceForm(null),
     'src-edit': (el) => sourceForm(SRC.list.find((c) => c.id === el.dataset.id)),
     'src-del': (el) => { const c = SRC.list.find((x) => x.id === el.dataset.id); if (!confirm(`Remove the source “${c.name}”? Its assets stay in the catalog.`)) return; api('DELETE', '/api/connections/' + c.id, {}).then(() => { toast('Source removed'); loadSources(); }).catch((e) => toast(e.message)); },
@@ -52,7 +53,7 @@
         .then(() => location.reload())
         .catch((e) => { err.textContent = e.message; btn.disabled = false; f.password.value = ''; f.password.focus(); });
     },
-    ask(f) { const v = f.q.value.trim(); if (v) ask(v); },
+    ask(f) { const v = f.q.value.trim(); if (v) { f.q.value = ''; ask(v); } },
     token(f) {
       api('POST', '/api/tokens', { name: f.name.value }).then((r) => {
         openModal(`<div class="mform"><h2>Copy your token now</h2><p class="muted" style="margin:0">This is the only time it’s shown. Send it in an <code>Authorization: Bearer</code> header.</p>

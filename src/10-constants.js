@@ -69,5 +69,8 @@
     ask: 'M4 5h16v11H10l-5 4v-4H4zM8 9h8M8 12.5h5',
     logout: 'M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10',
     model: 'M4 4h6v5H4zM14 4h6v5h-6zM9 15h6v5H9zM7 9v3h10V9M12 12v3',
+    history: 'M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4M12 8v4l3 2',
+    send: 'M12 19V5M6 11l6-6 6 6',
+    overview: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M4 21h16',
   };
   const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[n]}"/></svg>`;

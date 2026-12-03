@@ -185,6 +185,30 @@ class WorkspaceAPI(unittest.TestCase):
                 self.assertEqual((st, r['intent']), (200, intent))
                 self.assertTrue(r['answer'])
 
+    def test_ask_front_door_questions(self):
+        elena = self.client('elena')
+        st, r = elena.call('POST', '/api/assistant', {'question': "What's waiting for me?"})
+        self.assertEqual(r['intent'], 'tasks')
+        tasks = elena.call('GET', '/api/workspace')[1]['workspace']['tasks']
+        mine = {t['id'] for t in tasks if t.get('status') == 'Open' and t.get('assignee') == 'u3'}
+        self.assertEqual(set(r['facts']['tasks']), mine)  # only Elena's own open tasks
+        st, r = elena.call('POST', '/api/assistant', {'question': 'What changed this week?'})
+        self.assertEqual(r['intent'], 'changes')
+        st, r = self.admin.call('POST', '/api/assistant', {'question': 'Show me customer tables'})
+        self.assertEqual(r['intent'], 'find')
+        types = {a['id']: a['type'] for a in self.admin.call('GET', '/api/workspace')[1]['workspace']['assets']}
+        self.assertTrue(r['facts']['results'])
+        self.assertTrue(all(types[x['id']] == 'Table' for x in r['facts']['results']))
+        st, r = self.admin.call('POST', '/api/assistant', {'question': 'list PII columns'})
+        self.assertEqual(r['intent'], 'find')
+        self.assertIn('c_email', [x['id'] for x in r['facts']['results']])
+        st, r = self.admin.call('POST', '/api/assistant', {'question': 'and who owns it?', 'contextAsset': 'tb_fact'})
+        self.assertEqual((r['intent'], r['asset']), ('owner', 'tb_fact'))
+        self.assertNotIn('impacted', r['facts'])  # an ownership answer stays short
+        st, r = self.admin.call('POST', '/api/assistant', {'question': 'hello there'})
+        self.assertEqual(r['intent'], 'help')
+        self.assertIn('What breaks if I change', r['answer'])
+
     # ---- static files
     def test_app_is_served_and_built(self):
         st, body = Client(self.srv).call('GET', '/app.js')

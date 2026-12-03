@@ -28,7 +28,7 @@
     const h = new Date().getHours();
     const greet = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
     return `
-    <div class="page-head"><div><h1>Good ${greet}, ${esc(me().name.split(' ')[0])}</h1><p class="sub">Governance health across ${db.domains.length} domains, ${db.products.length} data products and ${db.communities.length} communities.</p></div></div>
+    <div class="page-head"><div><h1>Workspace overview</h1><p class="sub">Governance health across ${db.domains.length} domains, ${db.products.length} data products and ${db.communities.length} communities.</p></div></div>
     ${(db.views[db.currentUser] || []).filter(A).length ? `<div class="recent"><span class="faint small">Recently viewed</span>${db.views[db.currentUser].map(A).filter(Boolean).slice(0, 6).map((a) => `<a class="rchip" href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span></a>`).join('')}</div>` : ''}
     <div class="stats">
       ${stat('Assets cataloged', db.assets.length, `${db.assets.filter((a) => a.certified).length} certified · ${db.relations.length} relations`)}

@@ -1,6 +1,10 @@
   /* ---------------- views: settings ---------------- */
   function vSettings() {
+    let start = 'home';
+    try { start = localStorage.getItem('cairn-start') || 'home'; } catch (e) { /* storage unavailable */ }
     return `<div class="page-head"><div><h1>Settings</h1><p class="sub">People, roles and workspace data.</p></div></div>
+      <section class="card" style="margin-bottom:16px"><div class="card-h"><h2>Your preferences</h2></div>
+        <div class="row"><div class="grow"><b>Start page</b><div class="faint small">What you see when you open Cairn on this device.</div></div><select class="inp sm" data-act-change="start-page">${opts([['home', 'Ask: a single box to ask or search'], ['overview', 'Overview: workspace health and activity']], start)}</select></div></section>
       <div class="grid-2" style="margin-top:0">
         <section class="card"><div class="card-h"><h2>People</h2><button class="btn sm" data-act="add-user">+ Add person</button></div>
           ${db.users.map((u) => { const n = db.assets.filter((a) => a.steward === u.id).length, o = db.assets.filter((a) => a.owner === u.id).length; return `<div class="row">${avatar(u.id)}<div class="grow"><div style="font-weight:600">${esc(u.name)}${u.id === db.currentUser ? ' <span class="faint small">(you)</span>' : ''}</div><div class="faint small">${esc(u.role)}</div></div><span class="faint small">Owner of ${o} · Steward of ${n}</span></div>`; }).join('')}</section>

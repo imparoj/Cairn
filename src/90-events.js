@@ -97,6 +97,7 @@
       tk.stage = t.value; save(); toast(`Incident moved to ${t.value}`); render();
     },
     'set-tier': (t) => { const a = A(t.dataset.id), v = t.value ? +t.value : null; recordVersion(a, [{ field: 'tier', from: a.tier, to: v }]); a.tier = v; a.updatedAt = now(); log(a, 'set criticality of', v ? `Tier ${v} · ${TIERS[v]}` : 'cleared'); save(); toast('Criticality updated'); render(); },
+    'start-page': (t) => { try { localStorage.setItem('cairn-start', t.value); } catch (e) { /* storage unavailable */ } toast(t.value === 'overview' ? 'Cairn will open on the Overview' : 'Cairn will open on Ask'); },
     'lin-depth': (t) => { const { q } = parseHash(); q.set(t.dataset.k, t.value); go(t.dataset.base + '?' + q.toString()); },
     ...SERVER_CHANGE_ACTIONS,
   };

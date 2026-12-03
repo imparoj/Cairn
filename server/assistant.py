@@ -9,6 +9,7 @@ facts (and links) come from the catalog, never from the model.
 import json
 import os
 import re
+from datetime import datetime, timedelta, timezone
 
 MODEL = 'claude-opus-5-5'
 
@@ -18,19 +19,38 @@ INTENTS = [
     ('type', r'\b(data ?type|change (the )?type|cast|precision|varchar|decimal|integer)\b'),
     ('deprecate', r'\bdeprecat\w*\b'),
     ('privacy', r'\b(pii|personal data|personal information|sensitive|privacy|gdpr|ccpa|confidential)\b'),
+    ('tasks', r"(waiting (on|for) me|\bmy (tasks|approvals|work|queue|inbox|to-?dos?)\b|assigned to me|for me to (do|approve|review)|what do i (need|have) to|anything for me|what should i (do|look at))"),
+    ('changes', r"(what changed|what.s changed|what.s new|recent(ly)? (changed|updated)|recent changes|changes? (this|last) (week|month)|what happened|anything new)"),
     ('upstream', r'\b(where does|come from|comes from|source of|sources of|upstream|derived from|fed by|origin)\b'),
     ('owner', r'\b(who owns|owner of|who is responsible|steward of|who maintains|contact for)\b'),
     ('quality', r'\b(quality|reliable|trust|failing|incident|healthy|health)\b'),
+    ('find', r'^\s*(show( me)?|find|list|search( for)?|look up|where (is|are|can i find)|which|what)\b.*\b(tables?|columns?|terms?|reports?|dashboards?|kpis?|policies|polic(y|ies)|pipelines?|models?|assets?|datasets?|code sets?|databases?)\b|^\s*(show( me)?|find|search( for)?|look up)\b'),
     ('change', r'\b(change|modify|alter|update|edit|break|impact|affect|depend)\w*\b'),
 ]
 LABEL = {'drop': 'Drop or delete', 'rename': 'Rename', 'type': 'Change data type', 'deprecate': 'Deprecate',
-         'change': 'Change', 'upstream': 'Upstream sources', 'owner': 'Ownership', 'quality': 'Quality', 'privacy': 'Personal data'}
+         'change': 'Change', 'upstream': 'Upstream sources', 'owner': 'Ownership', 'quality': 'Quality', 'privacy': 'Personal data',
+         'tasks': 'Your tasks', 'changes': 'Recent changes', 'find': 'Search', 'help': 'Getting started'}
+TYPE_WORDS = {'table': 'Table', 'column': 'Column', 'term': 'Business Term', 'report': 'Report', 'dashboard': 'Report', 'kpi': 'KPI',
+              'policy': 'Policy', 'policie': 'Policy', 'pipeline': 'Pipeline', 'model': 'ML Model', 'code set': 'Code Set', 'database': 'Database'}
+FOLLOW_UP = re.compile(r'\b(it|its|that|this|they|them|those|these|the same)\b', re.I)
+HELP = ('Here are things you can ask:\n'
+        '- **What breaks if I change** a table, column or term?\n'
+        '- **Where does** a column or report **come from**?\n'
+        '- **Who owns** an asset? **Is** it **reliable**?\n'
+        '- **What\'s waiting for me?** or **What changed this week?**\n'
+        '- **Show me** customer tables, revenue reports or PII columns\n'
+        '- **Which personal data has no policy?** or **What is failing right now?**')
 SENSITIVE = {'PII', 'Sensitive'}
 LOOKS_SENSITIVE = re.compile(r'(^|[._])(email|full_name|first_name|last_name|birth|dob|phone|address|ssn|passport|iban|card_number)', re.I)
 
 
+COMMAND = re.compile(r'^\s*(show( me)?|find|list|search( for)?|look up)\b', re.I)
+
+
 def detect_intent(q):
     ql = q.lower()
+    if COMMAND.match(ql) and not any(re.search(p, ql) for n, p in INTENTS if n in ('drop', 'rename', 'type', 'deprecate', 'upstream', 'owner', 'tasks', 'changes')):
+        return 'find'  # "show me PII columns" is a search, even though it mentions personal data
     for name, pat in INTENTS:
         if re.search(pat, ql):
             return name
@@ -267,7 +287,7 @@ def narrate(g, a, intent, f):
     if intent == 'owner':
         o, s = a.get('owner'), a.get('steward')
         return (f'**{n}** is owned by **{g.uname(o) if o else "nobody yet"}**' + (f' and stewarded by **{g.uname(s)}**' if s else ' and has no steward') +
-                f'. {len(a.get("followers") or [])} people follow it.')
+                f'. {len(a.get("followers") or [])} {"person follows" if len(a.get("followers") or []) == 1 else "people follow"} it.')
     if intent == 'quality':
         rs = [r for r in g.rules if r['id'] in f['rules']]
         own = [r for r in rs if r.get('assetId') == a['id']]
@@ -341,20 +361,98 @@ def _claude(question, a, intent, facts_text, local):
     return (text or None), None
 
 
-def answer(store, question, asset_id=None, use_model=True):
-    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products'])
+def tasks_answer(g, user):
+    mine = sorted([t for t in g.tasks if t.get('status') == 'Open' and t.get('assignee') == user], key=lambda t: (t.get('dueAt') or '9999', t.get('createdAt') or ''))
+    if not mine:
+        return 'Nothing is waiting for you right now.', {'tasks': []}
+    kinds = {}
+    for t in mine:
+        kinds[t.get('type')] = kinds.get(t.get('type'), 0) + 1
+    label = {'Approval': 'approval', 'Issue': 'incident', 'Suggestion': 'suggested change'}
+    parts = [f'{n} {label.get(k, k.lower())}{"s" if n > 1 else ""}' for k, n in kinds.items()]
+    overdue = sum(1 for t in mine if t.get('dueAt') and t['dueAt'] < datetime.now(timezone.utc).isoformat())
+    text = f'You have **{len(mine)}** open task{"s" if len(mine) != 1 else ""}: {", ".join(parts)}.' + (f' **{overdue}** {"is" if overdue == 1 else "are"} overdue.' if overdue else '')
+    return text, {'tasks': [t['id'] for t in mine[:8]]}
+
+
+def changes_answer(g, user, activity, days=7):
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    followed = {a['id'] for a in g.assets.values() if user in (a.get('followers') or [])}
+    recent = [e for e in activity if (e.get('at') or '') >= since and e.get('assetId') in g.assets]
+    scope = 'assets you follow'
+    mine = [e for e in recent if e.get('assetId') in followed]
+    if mine:
+        recent = mine
+    else:
+        scope = 'the workspace (you don\'t follow anything that changed)' if followed else 'the workspace'
+    if not recent:
+        return f'Nothing changed in {scope} in the last {days} days.', {'changes': []}
+    by_asset = {}
+    for e in recent:
+        by_asset.setdefault(e['assetId'], []).append(e)
+    lines = [f'**{len(recent)}** change{"s" if len(recent) != 1 else ""} to **{len(by_asset)}** asset{"s" if len(by_asset) != 1 else ""} in {scope} over the last {days} days:']
+    for aid, evs in list(by_asset.items())[:8]:
+        e = evs[0]
+        more = f' (+{len(evs) - 1} more)' if len(evs) > 1 else ''
+        lines.append(f'- **{g.name(aid)}**: {g.uname(e.get("user")) if g.users.get(e.get("user")) else "Cairn"} {e.get("verb")}{" — " + e["detail"] if e.get("detail") else ""}{more}')
+    return lines[0] + '\n\n' + '\n'.join(lines[1:]), {'impacted': [{'id': aid, 'hops': 0} for aid in list(by_asset)[:12]]}
+
+
+def find_answer(g, store, question, types):
+    ql = question.lower()
+    want = []
+    for w, t in TYPE_WORDS.items():
+        if re.search(r'\b' + w + r's?\b', ql) and t not in want:
+            want.append(t)
+    cls = [c for c in ('PII', 'Sensitive', 'Financial', 'Confidential', 'Public') if re.search(r'\b' + c.lower() + r'\b', ql)]
+    text = re.sub(r"\b(show( me)?|find|list|search( for)?|look up|where (is|are|can i find)|which|what|all|the|any|some|me|our|are|is|with|about|for|of|in|tables?|columns?|terms?|reports?|dashboards?|kpis?|policies|policy|pipelines?|models?|assets?|datasets?|code sets?|databases?|pii|sensitive|financial|confidential|public|data|do|does|we|you|have|has|got|there|exist|available|currently|please|can|could)\b", ' ', ql)
+    text = re.sub(r'[^\w\s.]', ' ', text).strip()
+    pool = list(g.assets.values())
+    if text:
+        hits = store.search(text, 200)
+        rank = {h['id']: i for i, h in enumerate(hits)}
+        pool = sorted([a for a in pool if a['id'] in rank], key=lambda a: rank[a['id']])
+    else:
+        pool.sort(key=lambda a: (a.get('tier') or 9, a['name'].lower()))
+    if want:
+        pool = [a for a in pool if a['type'] in want]
+    if cls:
+        pool = [a for a in pool if set(cls) & set(a.get('classifications') or [])]
+    plural = '' if len(pool) == 1 else 's'
+    what = ' or '.join(t.lower() + plural for t in want) or 'asset' + plural
+    about = f' matching “{text}”' if text else ''
+    flt = f' classified {", ".join(cls)}' if cls else ''
+    if not pool:
+        what = ' or '.join(t.lower() + 's' for t in want) or 'assets'
+        return f'No {what}{flt}{about} in the catalog.', {'results': []}
+    return f'Found **{len(pool)}** {what}{flt}{about}.' + (' Showing the first 12.' if len(pool) > 12 else ''), {'results': [{'id': a['id'], 'hops': 0} for a in pool[:12]]}
+
+
+def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None):
+    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity'])
     g = Graph(ws)
     question = (question or '').strip()[:500]
     intent = detect_intent(question)
+    simple = {'tasks': lambda: tasks_answer(g, user_id), 'changes': lambda: changes_answer(g, user_id, ws['activity']),
+              'find': lambda: find_answer(g, store, question, None)}
+    if intent in simple and not asset_id:
+        text, facts = simple[intent]()
+        return {'intent': intent, 'intentLabel': LABEL[intent], 'asset': None, 'answer': text, 'facts': facts, 'source': 'cairn', 'note': None}
     targets = resolve(g, question, asset_id, store, fuzzy=intent not in ('privacy', 'quality'))
+    if not targets and context_asset in g.assets and (FOLLOW_UP.search(question) or len(question.split()) <= 4):
+        targets = [g.assets[context_asset]]  # a follow-up such as "and who owns it?"
     if not targets and intent in ('privacy', 'quality'):
         text, facts = global_answer(g, intent)
         return {'intent': intent, 'intentLabel': LABEL[intent], 'asset': None, 'answer': text, 'facts': facts, 'source': 'cairn', 'note': None}
     if not targets:
-        return {'intent': intent, 'answer': 'I couldn\'t tell which asset you mean. Name a table, column, term or report — for example “What breaks if I drop analytics.fact_sales.net_amount?”',
-                'assets': [], 'source': 'cairn'}
+        return {'intent': 'help', 'intentLabel': LABEL['help'], 'asset': None, 'facts': {}, 'source': 'cairn', 'note': None,
+                'answer': 'I couldn\'t tell which asset you mean. Name a table, column, term or report, for example “What breaks if I drop analytics.fact_sales.net_amount?”\n\n' + HELP}
     a = targets[0]
-    facts = privacy_facts(g, a) if intent == 'privacy' else analyse(g, a, intent)
+    if intent == 'owner':
+        facts = {'people': [{'id': u, 'roles': [r]} for u, r in ((a.get('owner'), 'owner'), (a.get('steward'), 'steward')) if u]
+                 + [{'id': u, 'roles': ['follower']} for u in (a.get('followers') or []) if u not in (a.get('owner'), a.get('steward'))][:4]}
+    else:
+        facts = privacy_facts(g, a) if intent == 'privacy' else analyse(g, a, intent)
     local = narrate(g, a, intent, facts)
     source, note = 'cairn', None
     text = local

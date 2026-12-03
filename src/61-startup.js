@@ -32,7 +32,15 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
   }
   function startLocal() { db = load(); seedMetamodelLocal(db); applyMetamodel(); seedSnapshots(); save(); startApp(); }
-  function startApp() { window.addEventListener('hashchange', render); render(); }
+  function startApp() {
+    if (!location.hash || location.hash === '#' || location.hash === '#/') {
+      let start = 'home';
+      try { start = localStorage.getItem('cairn-start') === 'overview' ? 'overview' : 'home'; } catch (e) { /* storage unavailable */ }
+      history.replaceState(null, '', '#/' + start);
+    }
+    window.addEventListener('hashchange', render);
+    render();
+  }
   function showSetup(err) {
     let el = $('#setup');
     if (!el) { el = document.createElement('div'); el.id = 'setup'; document.body.appendChild(el); }

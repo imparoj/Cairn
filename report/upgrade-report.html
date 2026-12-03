@@ -68,7 +68,7 @@
   <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
   <h1>From browser demo to a working governance platform</h1>
   <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
-  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip">Dec 2, 2026</span></div>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip">Dec 2, 2026</span></div>
 </div></header>
 
 <div class="wrap"><main>
@@ -146,7 +146,7 @@
 
 <section>
   <p class="kicker">Revision loops</p>
-  <h2>Build, review, fix, publish — four times</h2>
+  <h2>Build, review, fix, publish — five times</h2>
   <div class="loop">
     <h3>Loop 1 <span class="pill ok">Published</span></h3>
     <p style="margin:0;color:var(--muted)">Built all six capabilities and the demo sources, then tested them through the API and in the browser:</p>
@@ -239,6 +239,31 @@
       <li>relation filtering</li>
       <li>phone-width layouts</li>
     </ul>
+  </div>
+  <div class="loop" id="loop5" style="margin-top:24px">
+    <h3>Loop 5 · The front door <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">Cairn now opens on one question box, the way current AI tools do. The dashboard moved one click away, under Overview.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>What you see first</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><b>One box</b></td><td>Type a name and matching assets appear as you type. Ask a question and press Enter for an answer.</td></tr>
+        <tr><td><b>Suggestions picked for you</b></td><td>Your waiting tasks, a failing check you own or follow, recent changes to what you follow, and a privacy or lineage question depending on your role.</td></tr>
+        <tr><td><b>An attention strip</b></td><td>Your tasks, failing checks and announcements: three numbers, each a link.</td></tr>
+        <tr><td><b>A conversation</b></td><td>Answers stack up with follow-ups ("and who owns it?"). Approve or reject workflow steps, accept suggestions, open lineage or announce a change inside the answer.</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">Ask Cairn learned "What's waiting for me?", "What changed this week?", searches like "Show me customer tables" or "list PII columns", follow-ups, and a short guide when it can't place a question. Each person can choose Ask or Overview as their start page.</p>
+    <p style="margin:0;color:var(--muted)">The review fixed seven issues:</p>
+    <ul class="tight">
+      <li>tasks listed twice in an answer</li>
+      <li>an ownership answer that ran a full impact analysis</li>
+      <li>two grammar slips</li>
+      <li>an Overview icon that matched another page's</li>
+      <li>type-ahead results opening off-screen</li>
+      <li>a top-bar button that drifted into the middle</li>
+      <li>a hint cut off on phones</li>
+    </ul>
+    <p style="margin:0;color:var(--muted)">All 72 automated tests pass.</p>
   </div>
 </section>
 
