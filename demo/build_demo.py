@@ -90,8 +90,10 @@ def model_files(models_dir=MODELS):
     return out
 
 
-def run_pipeline(crm=CRM, edw=EDW, models_dir=MODELS):
-    """Rebuild every warehouse table from its model SQL. Returns the list of built tables."""
+def run_pipeline(crm=CRM, edw=EDW, models_dir=MODELS, bad=False):
+    """Rebuild every warehouse table from its model SQL. Returns the list of built tables.
+    bad=True simulates a broken load: after the build, 45% of analytics.fact_sales goes missing and
+    region is blank on a third of what's left, which Cairn's next scan should flag as anomalies."""
     tmp = edw + '.building'
     if os.path.exists(tmp):
         os.remove(tmp)
@@ -107,6 +109,9 @@ def run_pipeline(crm=CRM, edw=EDW, models_dir=MODELS):
         body = '\n'.join(l for l in sql.splitlines() if not l.strip().startswith('--'))
         db.execute(f'CREATE TABLE "{q}" AS {body}')
         built.append(target)
+    if bad:
+        db.execute('DELETE FROM "analytics.fact_sales" WHERE sales_line_id % 20 < 9')
+        db.execute('UPDATE "analytics.fact_sales" SET region = NULL WHERE sales_line_id % 3 = 0')
     db.commit()
     db.execute('DETACH DATABASE src')
     db.close()

@@ -9,6 +9,7 @@ import io
 import os
 import re
 import sqlite3
+import statistics
 from datetime import date, datetime, timedelta, timezone
 
 from store import new_id, now
@@ -161,7 +162,8 @@ class PostgresSource:
             'SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position', (s, n))]
 
     def query(self, sql, params=()):
-        return self._q(sql.replace('?', '%s'), params)
+        # Cairn writes checks in one dialect; PostgreSQL spells two things differently.
+        return self._q(sql.replace(' REGEXP ', ' ~ ').replace('%', '%%').replace('?', '%s'), params)
 
 
 KINDS = {'sqlite': SQLiteSource, 'csv': CSVSource, 'postgres': PostgresSource}
@@ -346,7 +348,7 @@ def _parse_simple(sql, known_columns):
     select_list = re.sub(r'^\s*distinct\s+', '', select_list, flags=re.I)
     rest = sql[f + 4:]
     end = min([x for x in (_find_top(rest, k) for k in ('where', 'group', 'order', 'having', 'limit', 'union')) if x >= 0] or [len(rest)])
-    from_clause = rest[:end]
+    from_clause = re.sub(r'[()]', ' ', rest[:end])  # PostgreSQL stores joins as FROM ((a JOIN b ...) JOIN c ...)
     aliases, sources = {}, []
     for mm in re.finditer(r'(?:^|\bjoin\b|,)\s*("(?:[^"]|"")+"|[\w.]+)(?:\s+(?:as\s+)?([A-Za-z_]\w*))?', from_clause, re.I):
         tname = _unq(mm.group(1))
@@ -405,6 +407,54 @@ SENSITIVE_NAME = re.compile(r'email|name|birth|dob|phone|address|ssn|passport|ib
 FRESH_COLS = ('loaded_at', 'updated_at', '_loaded_at', 'etl_loaded_at', 'ingested_at')
 
 
+# ---- personal-data detection from the values themselves (sampled in memory, never stored)
+def _luhn(d):
+    total, alt = 0, False
+    for ch in reversed(d):
+        n = int(ch)
+        if alt:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+        alt = not alt
+    return total % 10 == 0
+
+
+def _iban_ok(v):
+    v = v.replace(' ', '').upper()
+    if not re.fullmatch(r'[A-Z]{2}\d{2}[A-Z0-9]{11,30}', v):
+        return False
+    num = ''.join(str(int(ch, 36)) for ch in v[4:] + v[:4])
+    return int(num) % 97 == 1
+
+
+DETECTORS = [  # (label, classification to suggest, test)
+    ('Email address', 'PII', lambda v: re.fullmatch(r'[^@\s]+@[^@\s]+\.[A-Za-z]{2,}', v) is not None),
+    ('Payment card number', 'Sensitive', lambda v: re.fullmatch(r'(?:\d[ -]?){13,19}', v) is not None and _luhn(re.sub(r'\D', '', v))),
+    ('IBAN', 'Sensitive', _iban_ok),
+    ('US Social Security number', 'PII', lambda v: re.fullmatch(r'(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}', v) is not None),
+    ('Phone number', 'PII', lambda v: re.fullmatch(r'\+?[\d\s().-]{7,20}', v) is not None and re.search(r'[\s().+-]', v) is not None
+                                       and 8 <= len(re.sub(r'\D', '', v)) <= 15 and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', v)),
+    ('IP address', 'PII', lambda v: re.fullmatch(r'(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)', v) is not None),
+]
+DETECT_SHARE = 60.0  # percent of sampled values that must match
+
+
+def detect_personal(values, column_name=''):
+    """What personal or sensitive data a sample of values looks like. Returns [{type, share, suggest}]."""
+    vals = [str(v).strip() for v in values if v is not None and str(v).strip()]
+    out = []
+    if len(vals) >= 5:
+        for label, cls, test in DETECTORS:
+            hits = sum(1 for v in vals if test(v))
+            share = round(100 * hits / len(vals), 1)
+            if share >= DETECT_SHARE:
+                out.append({'type': label, 'share': share, 'suggest': cls})
+                break  # the first (most specific) match is the answer
+    if not out and re.search(r'birth|dob', column_name, re.I) and vals and sum(1 for v in vals if re.match(r'\d{4}-\d{2}-\d{2}', v)) / len(vals) > .6:
+        out.append({'type': 'Date of birth', 'share': 100.0, 'suggest': 'PII'})
+    return out
+
+
 def profile_table(src, table, cols, sensitive_cols):
     ref = tref(src, table)
     rows = src.query(f'SELECT COUNT(*) FROM {ref}')[0][0]
@@ -412,7 +462,11 @@ def profile_table(src, table, cols, sensitive_cols):
     for col in cols:
         n, ty = col['name'], col['type']
         c = qi(n)
-        if NUMERIC.search(ty):
+        if re.search(r'BOOL', ty, re.I):
+            r = src.query(f'SELECT COUNT({c}), COUNT(DISTINCT {c}) FROM {ref}')[0]
+            r = (r[0], r[1], None, None)
+            mn = mx = mean = None
+        elif NUMERIC.search(ty):
             r = src.query(f'SELECT COUNT({c}), COUNT(DISTINCT {c}), MIN({c}), MAX({c}), AVG({c}) FROM {ref}')[0]
             mn, mx, mean = r[2], r[3], (round(float(r[4]), 2) if r[4] is not None else None)
         else:
@@ -425,11 +479,12 @@ def profile_table(src, table, cols, sensitive_cols):
         nonnull, distinct = r[0], r[1]
         hide = n in sensitive_cols or SENSITIVE_NAME.search(n)
         samples = [] if hide else [str(x[0])[:60] for x in src.query(f'SELECT DISTINCT {c} FROM {ref} WHERE {c} IS NOT NULL LIMIT 4')]
+        detected = [] if re.search(r'BOOL', ty, re.I) else detect_personal([x[0] for x in src.query(f'SELECT {c} FROM {ref} WHERE {c} IS NOT NULL LIMIT 200')], n)
         out[n] = {
             'nullPct': round(100 * (rows - nonnull) / rows, 2) if rows else 0,
             'distinctPct': round(100 * distinct / nonnull, 2) if nonnull else 0,
             'min': None if mn is None else str(mn), 'max': None if mx is None else str(mx),
-            'mean': mean, 'samples': samples, 'samplesWithheld': bool(hide),
+            'mean': mean, 'samples': [] if detected else samples, 'samplesWithheld': bool(hide or detected), 'detected': detected,
         }
     last = None
     names = [c['name'] for c in cols]
@@ -452,6 +507,9 @@ def fmt_int(n):
     return f'{int(n):,}'
 
 
+ROW_DROP, ROW_JUMP, NULL_RISE = 0.30, 0.50, 10.0  # anomaly thresholds: -30% rows, +50% rows, +10 points of nulls
+
+
 def scan(store, conn, base_dir, actor):
     """Harvest schema, row counts, profiles and lineage from one connection into the workspace."""
     ws = store.collections(['assets', 'relations', 'domains', 'users', 'tasks'])
@@ -460,6 +518,7 @@ def scan(store, conn, base_dir, actor):
     rels = ws['relations']
     rel_key = {(r['type'], r['source'], r['target']): r for r in rels}
     up_assets, up_rels, del_rels, notes = {}, {}, [], []
+    anomalies, seen_kinds = [], {}
     owner = conn.get('owner') or 'u1'
     t0 = datetime.now(timezone.utc)
 
@@ -494,16 +553,29 @@ def scan(store, conn, base_dir, actor):
         conn['database_asset'] = dba['id']
         domain = dba.get('domainId')
         tables = src.tables()
+
+        # A table name another source already owns gets this database's name in front, so two
+        # sources with a "crm.customers" never overwrite each other's catalog entries.
+        def owned_elsewhere(a):
+            o = (a.get('source') or {}).get('conn')
+            return bool(o) and o != conn['id']
+        catname = {}
+        for t in tables:
+            q = f'{dbname}.{t["name"]}'
+            hit = by_name.get(t['name'].lower())
+            catname[t['name']] = q if q.lower() in by_name or (hit and owned_elsewhere(hit)) else t['name']
+        resolve = lambda n: by_name.get(catname.get(n, n).lower())
         seen_tables, added_cols, missing_cols, new_tables = set(), [], [], []
         known = {}
         stamp = now()
         for t in tables:
             cols = src.columns(t['name'])
             known[t['name']] = {c['name'] for c in cols}
-            ta = by_name.get(t['name'].lower())
+            tname = catname[t['name']]
+            ta = by_name.get(tname.lower())
             if not ta:
-                ta = _asset(t['name'], 'Table', domain, owner, f'{"View" if t["kind"] == "view" else "Table"} harvested from {conn["name"]}.')
-                new_tables.append(t['name'])
+                ta = _asset(tname, 'Table', domain, owner, f'{"View" if t["kind"] == "view" else "Table"} harvested from {conn["name"]}.')
+                new_tables.append(tname)
             else:
                 ta = dict(ta)
             seen_tables.add(ta['id'])
@@ -511,16 +583,27 @@ def scan(store, conn, base_dir, actor):
             cur_kids = {r['target'] for r in rels if r['type'] == 'contains' and r['source'] == ta['id']}
             sensitive = {a['name'].split('.')[-1] for a in assets.values() if a['id'] in cur_kids and set(a.get('classifications') or []) & {'PII', 'Sensitive'}}
             rows, prof, last_loaded, fresh_col = profile_table(src, t['name'], cols, sensitive)
-            hist = [h for h in ((ta.get('live') or {}).get('history') or []) if h.get('at', '')[:13] != stamp[:13]]
-            hist.append({'at': stamp, 'rows': rows})
+            prev_rows = [h['rows'] for h in ((ta.get('live') or {}).get('history') or []) if not h.get('anomalous')][-7:]  # baseline = recent normal scans
+            found = []
+            if prev_rows:  # compare with the recent normal, not just the last scan, so a recovery isn't flagged
+                base = statistics.median(prev_rows)
+                if base > 0 and rows < base * (1 - ROW_DROP):
+                    found.append(('rows-drop', f'Row count fell {100 * (base - rows) / base:.0f}% to {rows:,} (usually about {base:,.0f})'))
+                elif base >= 50 and rows > base * (1 + ROW_JUMP):
+                    found.append(('rows-jump', f'Row count jumped {100 * (rows - base) / base:.0f}% to {rows:,} (usually about {base:,.0f})'))
+            for f in found:
+                anomalies.append((ta, f[0], f[1]))
+            seen_kinds[ta['id']] = {f[0] for f in found}
+            hist = list((ta.get('live') or {}).get('history') or [])
+            hist.append(dict({'at': stamp, 'rows': rows}, **({'anomalous': True} if found else {})))
             ta['attrs'] = dict(ta.get('attrs') or {}, **{'Row count': fmt_int(rows), 'Source': conn['name']})
             ta['live'] = {'rows': rows, 'scannedAt': stamp, 'lastLoaded': last_loaded, 'freshnessColumn': fresh_col,
-                          'columns': len(cols), 'kind': t['kind'], 'history': hist[-30:]}
+                          'columns': len(cols), 'kind': t['kind'], 'history': hist[-30:], 'anomalies': [f[1] for f in found]}
             ta['source'] = {'conn': conn['id'], 'table': t['name']}
             put(ta)
             link('contains', dba['id'], ta['id'])
             for c in cols:
-                cname = f'{t["name"]}.{c["name"]}'
+                cname = f'{tname}.{c["name"]}'
                 ca = by_name.get(cname.lower())
                 if not ca:
                     ca = _asset(cname, 'Column', domain, owner, '', {})
@@ -532,7 +615,19 @@ def scan(store, conn, base_dir, actor):
                 attrs['Nullable'] = 'Yes' if c['nullable'] else 'No'
                 attrs.pop('Source status', None)
                 ca['attrs'] = attrs
-                ca['live'] = dict(prof.get(c['name'], {}), scannedAt=stamp, rows=rows)
+                old_live = ca.get('live') or {}
+                new_null = (prof.get(c['name']) or {}).get('nullPct')
+                null_hist = (old_live.get('nullHistory') or ([old_live['nullPct']] if old_live.get('nullPct') is not None else []))[-7:]
+                col_found = []
+                if null_hist and new_null is not None:
+                    base_null = statistics.median(null_hist)
+                    if new_null - base_null >= NULL_RISE and new_null >= 5:
+                        col_found.append(('nulls', f'Empty values in {c["name"]} rose from {base_null:.1f}% to {new_null:.1f}%'))
+                for f in col_found:
+                    anomalies.append((ca, f[0], f[1]))
+                seen_kinds[ca['id']] = {f[0] for f in col_found}
+                ca['live'] = dict(prof.get(c['name'], {}), scannedAt=stamp, rows=rows, nullHistory=(null_hist + [new_null])[-30:] if new_null is not None and not col_found else null_hist,
+                                  anomalies=[f[1] for f in col_found])
                 ca['source'] = {'conn': conn['id'], 'table': t['name'], 'column': c['name']}
                 put(ca)
                 col_assets[c['name']] = ca
@@ -584,7 +679,7 @@ def scan(store, conn, base_dir, actor):
         produced = set()
         col_edges = tab_edges = 0
         for target, text, label in models:
-            ta = by_name.get(target.lower())
+            ta = resolve(target)
             if not ta:
                 notes.append(f'{label}: target {target} is not in the catalog')
                 continue
@@ -594,17 +689,17 @@ def scan(store, conn, base_dir, actor):
                 notes.append(f'{label}: could not parse ({e})')
                 continue
             for s in parsed['sources']:
-                sa = by_name.get(s.lower())
+                sa = resolve(s)
                 if sa:
                     r = link('feeds', sa['id'], ta['id'], origin=origin, via=label)
                     produced.add(r['id'])
                     tab_edges += 1
             for col in parsed['columns']:
-                tc = by_name.get(f'{target}.{col["name"]}'.lower())
+                tc = by_name.get(f'{catname.get(target, target)}.{col["name"]}'.lower())
                 if not tc:
                     continue
                 for (st, sc) in col['inputs']:
-                    sca = by_name.get(f'{st}.{sc}'.lower())
+                    sca = by_name.get(f'{catname.get(st, st)}.{sc}'.lower())
                     if sca:
                         r = link('feeds', sca['id'], tc['id'], origin=origin, via=label, expr=col['expr'], transform=col['kind'])
                         produced.add(r['id'])
@@ -615,8 +710,31 @@ def scan(store, conn, base_dir, actor):
     finally:
         src.close()
 
-    # schema drift notifications
     notifs, activity = [], []
+
+    # anomalies: open an incident for each new one; note recoveries on open ones
+    open_anom = {(t.get('assetId'), t.get('anomaly')): t for t in ws['tasks'] if t.get('status') == 'Open' and t.get('anomaly')}
+    new_tasks, upd_tasks = [], []
+    for a, kind, detail in anomalies:
+        if (a['id'], kind) in open_anom:
+            continue
+        sev = 'Critical' if a.get('tier') == 1 else 'High' if a.get('tier') == 2 else 'Medium'
+        who = a.get('steward') or a.get('owner') or actor
+        new_tasks.append({'id': new_id('tk'), 'type': 'Issue', 'title': f'Anomaly on {a["name"]}', 'anomaly': kind, 'assetId': a['id'], 'assignee': who,
+                          'severity': sev, 'stage': 'New', 'status': 'Open', 'createdAt': stamp, 'createdBy': actor,
+                          'note': f'{detail}. Detected by the {conn["name"]} scan.'})
+        for u in {who, *(a.get('followers') or [])}:
+            if u and u != actor:
+                notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents', 'text': f'{sev} anomaly on {a["name"]}: {detail}'})
+        activity.append({'id': new_id('ev'), 'at': stamp, 'user': actor, 'assetId': a['id'], 'assetName': a['name'], 'verb': 'detected an anomaly on', 'detail': detail})
+    for (aid, kind), t in open_anom.items():
+        if aid in seen_kinds and kind not in seen_kinds[aid] and not t.get('recoveredAt'):
+            upd_tasks.append(dict(t, recoveredAt=stamp, note=(t.get('note') or '') + f' Back to normal at the {stamp[:10]} scan.'))
+            if t.get('assignee') and t['assignee'] != actor:
+                notifs.append({'id': new_id('nt'), 'user': t['assignee'], 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents',
+                               'text': f'{assets[aid]["name"] if aid in assets else "An asset"} is back to normal. You can resolve the anomaly incident.'})
+
+    # schema drift notifications
     first_scan = not conn.get('last_scan')
     drift = {'added': [] if first_scan else [c for c in added_cols if c.rsplit('.', 1)[0] not in new_tables],
              'missing': missing_cols, 'missingTables': missing_tables, 'newTables': [] if first_scan else new_tables}
@@ -634,11 +752,12 @@ def scan(store, conn, base_dir, actor):
     activity.append({'id': new_id('ev'), 'at': stamp, 'user': actor, 'assetId': dba['id'], 'assetName': dba['name'], 'verb': 'scanned',
                      'detail': f'{len(tables)} tables, {sum(len(v) for v in known.values())} columns, {col_edges} column lineage links'})
     store.write({'assets': {'upsert': list(up_assets.values())}, 'relations': {'upsert': list(up_rels.values()), 'delete': del_rels},
-                 'notifications': {'upsert': notifs}, 'activity': {'upsert': activity}}, actor)
+                 'notifications': {'upsert': notifs}, 'activity': {'upsert': activity}, 'tasks': {'upsert': new_tasks + upd_tasks}}, actor)
     secs = round((datetime.now(timezone.utc) - t0).total_seconds(), 2)
     summary = {'tables': len(tables), 'columns': sum(len(v) for v in known.values()), 'newColumns': len(added_cols),
                'newTables': len(new_tables), 'missing': len(missing_cols) + len(missing_tables), 'tableLineage': tab_edges,
-               'columnLineage': col_edges, 'removedLineage': len(del_rels), 'seconds': secs, 'notes': notes, 'drift': drift}
+               'columnLineage': col_edges, 'removedLineage': len(del_rels), 'anomalies': len(new_tasks), 'recovered': len(upd_tasks),
+               'detected': sum(1 for a in up_assets.values() if (a.get('live') or {}).get('detected') and not set(a.get('classifications') or []) & {'PII', 'Sensitive'}), 'seconds': secs, 'notes': notes, 'drift': drift}
     conn.update(last_scan=stamp, last_status='ok', last_summary=summary)
     store.save_connection(conn)
     return summary

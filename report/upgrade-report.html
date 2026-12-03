@@ -68,7 +68,7 @@
   <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
   <h1>From browser demo to a working governance platform</h1>
   <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
-  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip">Dec 2, 2026</span></div>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip">Dec 2, 2026</span></div>
 </div></header>
 
 <div class="wrap"><main>
@@ -146,7 +146,7 @@
 
 <section>
   <p class="kicker">Revision loops</p>
-  <h2>Build, review, fix, publish — five times</h2>
+  <h2>Build, review, fix, publish — six times</h2>
   <div class="loop">
     <h3>Loop 1 <span class="pill ok">Published</span></h3>
     <p style="margin:0;color:var(--muted)">Built all six capabilities and the demo sources, then tested them through the API and in the browser:</p>
@@ -265,6 +265,32 @@
     </ul>
     <p style="margin:0;color:var(--muted)">All 72 automated tests pass.</p>
   </div>
+  <div class="loop" id="loop6" style="margin-top:24px">
+    <h3>Loop 6 · Production readiness and detection <span class="pill ok">Published</span></h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Area</th><th>What changed</th></tr></thead>
+      <tbody>
+        <tr><td><b>Real use</b></td><td>Start without the demo (<code>CAIRN_DEMO=0</code>) into a clean starter workspace. Admin commands cover the first admin, password resets, turning off demo sign-ins, and backup and restore.</td></tr>
+        <tr><td><b>Backups</b></td><td>Automatic daily backups, safe while Cairn runs, with the newest 14 kept. "Back up now" is in Settings. Restore saves the current workspace first.</td></tr>
+        <tr><td><b>Deployment guide</b></td><td>Running as a service, HTTPS through a proxy or built in, Okta and Entra setup, read-only database logins, upgrades and a pre-launch checklist.</td></tr>
+        <tr><td><b>Live PostgreSQL</b></td><td>Tested against PostgreSQL 16 with the demo CRM: scans, profiles, view lineage, all 8 check types and Ask Cairn.</td></tr>
+        <tr><td><b>Personal-data detection</b></td><td>Scans check value samples, in memory only, for emails, phone numbers, card numbers, IBANs, national IDs, IP addresses and birth dates. Results become one-click classification suggestions.</td></tr>
+        <tr><td><b>Anomaly detection</b></td><td>Sharp changes in row counts or empty values open incidents against the recent normal, and recoveries are noted. Contracts now breach on open anomalies. A demo "bad load" button lets you see it fire.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Found by the live PostgreSQL test and the new tests</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td>Scans failed on true/false columns in PostgreSQL</td><td>Booleans are profiled by counts</td></tr>
+        <tr><td>A second source with a same-named table would take over the first source's catalog entries</td><td>Clashing names get the database name in front</td></tr>
+        <tr><td>PostgreSQL view lineage missed a table, because of bracketed joins</td><td>The SQL reader handles them</td></tr>
+        <tr><td><b>Privacy:</b> the check preview showed real emails and birth dates</td><td>It now withholds them, like full runs do</td></tr>
+        <tr><td>A table recovering from a bad load was flagged as a "jump"</td><td>Anomalous scans stay out of the baseline</td></tr>
+        <tr><td>A contract still said "honored" with 45% of rows missing</td><td>New volume and completeness check</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">81 automated tests pass, plus 3 live-PostgreSQL tests when switched on.</p>
+  </div>
 </section>
 
 <section>
@@ -272,7 +298,6 @@
   <h2>What this release does not do yet</h2>
   <ul class="tight">
     <li>Single sign-on supports OpenID Connect, not SAML. It was tested against a built-in mock identity provider, not a live Okta or Entra ID tenant.</li>
-    <li>The PostgreSQL connector is written to the standard <code>information_schema</code> but was not run against a live PostgreSQL server here.</li>
     <li>Claude-written answers were not exercised: this machine has no Anthropic SDK or API key, so Ask Cairn used its built-in writer.</li>
   </ul>
 </section>

@@ -127,6 +127,13 @@ class WorkspaceAPI(unittest.TestCase):
             st, r = self.admin.call('POST', '/api/connections', {'name': 'x', 'kind': 'sqlite', 'config': {'path': path}})
             self.assertEqual(st, 400, path)
 
+    def test_check_preview_withholds_personal_examples(self):
+        st, r = self.admin.call('POST', '/api/quality/preview', {'assetId': 'c_email', 'check': {'kind': 'regex', 'pattern': '^[^@]+@[^@]+$'}})
+        self.assertEqual(st, 200)
+        self.assertGreater(r['failed'], 0)
+        self.assertNotIn('samples', r)
+        self.assertTrue(r['samplesWithheld'])
+
     def test_check_preview_and_examples(self):
         st, r = self.admin.call('POST', '/api/quality/preview', {'assetId': 'c_cid', 'check': {'kind': 'unique'}})
         self.assertEqual(st, 200)

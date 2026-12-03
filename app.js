@@ -409,10 +409,13 @@
     const missing = c.requiredColumns.filter((id) => !kidIds.includes(id));
     const pr = tableProfile(a), sc = score(a.id), failing = rulesFor(a.id).filter((r) => !rulePass(r));
     const ungoverned = kids.filter(sensitive).filter((x) => !governingPolicies(x).length);
+    const scope = new Set([a.id, ...kidIds]);
+    const openAnoms = db.tasks.filter((t) => t.anomaly && t.status === 'Open' && !t.recoveredAt && scope.has(t.assetId));
     const checks = [
       ['Schema', !missing.length, missing.length ? `Missing required column(s): ${missing.map((id) => (A(id) || { name: id }).name).join(', ')}` : `${c.requiredColumns.length} required column(s) present`],
       ['Freshness', pr.hours != null && pr.hours <= c.freshnessHours, pr.hours == null ? `No load timestamp found in the source · agreed within ${c.freshnessHours}h` : `Last loaded ${pr.freshness.toLowerCase()} · agreed within ${c.freshnessHours}h`],
       ['Quality', !failing.length && (sc == null || sc >= c.minQuality), sc == null ? 'No quality rules yet' : `Score ${sc.toFixed(1)}% · agreed ≥ ${c.minQuality}% · ${failing.length} failing rule(s)`],
+      ['Volume and completeness', !openAnoms.length, openAnoms.length ? `${openAnoms.length} open anomal${openAnoms.length === 1 ? 'y' : 'ies'}: ${openAnoms.map((t) => (t.note || '').split('. Detected')[0]).join('; ')}` : 'No unusual changes in row counts or empty values'],
       ['Security', !ungoverned.length, ungoverned.length ? `${ungoverned.length} sensitive column(s) not covered by a policy` : 'All sensitive columns are covered by a policy'],
     ];
     return { checks, ok: checks.every((x) => x[1]) };
@@ -423,6 +426,8 @@
     [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false }));
     if (db.notifications.length > 300) db.notifications.length = 300;
   }
+  /* columns whose values look like personal data but that aren't classified yet */
+  const detectedUnclassified = () => db.assets.filter((a) => a.live && (a.live.detected || []).length && !sensitive(a)).map((a) => [a, a.live.detected[0]]);
   function canDecide(t) {
     if (t.assignee === db.currentUser) return true;
     if (t.run) return API.on && can('admin');
@@ -819,6 +824,8 @@
     return `
     <div class="crumbs"><a href="#/domains">Domains</a> / ${c ? esc(c.name) + ' / ' : ''}${d ? `<a href="#/catalog?domain=${d.id}">${esc(d.name)}</a>` : ''}${p ? ` / <a href="#/asset/${p.id}">${esc(p.name)}</a>` : ''}</div>
     ${activeAnnouncements(a.id).map((n) => `<div class="ann-banner k-${n.kind.toLowerCase()}">${ic('megaphone')}<div class="grow"><b>${esc(n.title)}</b> — ${esc(n.body)} <span class="faint small">(${esc(uname(n.by))}, until ${fmtDate(n.end + 'T12:00:00')})</span></div><button class="xbtn" data-act="del-ann" data-id="${n.id}" title="Remove announcement">×</button></div>`).join('')}
+    ${a.live && (a.live.anomalies || []).length ? `<div class="notice anomaly"><div class="grow"><b>Anomaly in the latest scan:</b> ${a.live.anomalies.map(esc).join('; ')}.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
+    ${a.live && (a.live.detected || []).length && !sensitive(a) ? `<div class="notice detect"><div class="grow"><b>Looks like personal data:</b> ${esc(a.live.detected[0].type.toLowerCase())}s in ${a.live.detected[0].share}% of sampled values, but it isn’t classified.</div><button class="btn sm primary" data-act="apply-cls" data-id="${a.id}" data-cls="${a.live.detected[0].suggest}">Classify as ${a.live.detected[0].suggest}</button></div>` : ''}
     ${a.workflow ? workflowPanel(a) : a.status === 'Under Review' && openTask ? `<div class="notice"><div class="grow">Awaiting approval from ${esc(uname(openTask.assignee))}${(a.reviewers || []).length > 1 ? ` (reviewers: ${a.reviewers.map(uname).map(esc).join(', ')})` : ''}.</div>${canDecide(openTask) ? `<button class="btn sm" data-act="wf" data-id="${a.id}" data-op="reject">Reject</button><button class="btn sm primary" data-act="wf" data-id="${a.id}" data-op="approve">Approve</button>` : '<span class="small">Only reviewers can decide.</span>'}</div>` : ''}
     <div class="ahead">${typeBadge(a.type, true)}
       <div class="t"><h1>${esc(a.name)} ${pill(a.status)} ${certBadge(a)} ${ce ? `<a href="#/asset/${a.id}/contract" class="pill ${ce.ok ? 'ok' : 'bad'}" style="text-decoration:none">${ce.ok ? 'Contract honored' : 'Contract breached'}</a>` : ''}</h1>
@@ -1180,10 +1187,14 @@
       });
     });
     const ungoverned = db.assets.filter((a) => sensitive(a) && !governingPolicies(a).length);
+    const found = detectedUnclassified();
     const clsCounts = CLASSIFICATIONS.map((c) => [c, db.assets.filter((a) => a.classifications.includes(c)).length]);
     return `<div class="page-head"><div><h1>Policies & Privacy</h1><p class="sub">Policies, classifications and automated checks for sensitive data exposure.</p></div>
       <div class="actions"><button class="btn primary" data-act="new-asset" data-type="Policy">${ic('plus')} New policy</button></div></div>
-      <div class="grid-2" style="margin-top:0">
+      <section class="card detect-card"><div class="card-h"><h2>${ic('search')} Detected in the data</h2><span class="cnt">${found.length}</span>${found.length > 1 ? '<button class="btn sm primary" data-act="classify-all">Classify all</button>' : ''}</div>
+        <p class="faint small" style="margin-top:-6px">Scans check a sample of each column’s values, in memory and never stored, for emails, phone numbers, card numbers, IBANs, national IDs and IP addresses.</p>
+        ${found.length ? found.map(([a, d]) => `<div class="row"><div class="grow" style="min-width:0">${alink(a)}<div class="faint small">${esc(d.type)} in ${d.share}% of sampled values</div></div><button class="btn sm" data-act="apply-cls" data-id="${a.id}" data-cls="${d.suggest}">Classify as ${d.suggest}</button></div>`).join('') : empty('Nothing unclassified looks like personal data. Scans keep checking.')}</section>
+      <div class="grid-2">
         <section class="card"><div class="card-h"><h2>Classification suggestions</h2><span class="cnt">${suggestions.length}</span></div>
           <p class="faint small" style="margin-top:-6px">Assets that implement a sensitive business term but are not classified to match it.</p>
           ${suggestions.length ? suggestions.map(([a, t, c]) => `<div class="row"><div class="grow">${alink(a)}<div class="faint small">represents <a href="#/asset/${t.id}">${esc(t.name)}</a> (${esc(c)})</div></div><button class="btn sm" data-act="apply-cls" data-id="${a.id}" data-cls="${esc(c)}">Classify as ${esc(c)}</button></div>`).join('') : empty('Classifications are consistent with the glossary.')}</section>
@@ -1498,9 +1509,9 @@
     'add-to-product': 'editor', 'edit-product': 'editor', 'product-add': 'editor', 'product-remove': 'editor', 'delete-product': 'steward', 'edit-kpi': 'steward',
     'add-rel': 'editor', 'del-rel': 'editor', 'add-rule': 'editor', 'del-rule': 'editor', 'run-checks': 'editor', 'apply-cls': 'editor', 'add-domain': 'steward',
     'add-community': 'steward', 'add-user': 'admin', 'gl-import': 'editor', 'import-json': 'admin', reset: 'admin', 'del-contract': 'steward',
-    'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward',
+    'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward', 'src-badload': 'steward', 'classify-all': 'steward',
     'model-type': 'admin', 'model-rel': 'admin', 'model-wf': 'admin', 'model-type-del': 'admin', 'model-rel-del': 'admin', 'model-wf-del': 'admin', 'model-wf-toggle': 'admin', 'request-cert': 'editor',
-    'add-account': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
+    'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
   };
   function allowed(el) {
     if (!API.on) return true;
@@ -1590,10 +1601,12 @@
         ${s.error ? `<div class="notice small" style="background:var(--bad-soft);color:var(--bad)"><div class="grow">${esc(s.error)}</div></div>` : ''}
         ${c.last_scan && !s.error ? `<div class="src-stats"><div><b>${fmtNum(s.tables || 0)}</b><span>tables</span></div><div><b>${fmtNum(s.columns || 0)}</b><span>columns</span></div><div><b>${fmtNum(s.tableLineage || 0)}</b><span>table links</span></div><div><b>${fmtNum(s.columnLineage || 0)}</b><span>column links</span></div><div><b>${ago(c.last_scan)}</b><span>last scan · ${s.seconds}s</span></div></div>` : ''}
         ${driftList.length ? `<div class="notice small"><div class="grow"><b>Schema change detected:</b> ${driftList.map(esc).join(', ')} ${driftList.length === 1 ? 'is' : 'are'} no longer in the source. Owners and followers were notified.</div></div>` : ''}
+        ${s.anomalies ? `<div class="notice anomaly small"><div class="grow"><b>${s.anomalies} anomal${s.anomalies === 1 ? 'y' : 'ies'} in the last scan.</b> Incidents were opened for the owners.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
+        ${s.detected ? `<div class="notice detect small"><div class="grow"><b>${s.detected} column${s.detected === 1 ? '' : 's'} look like personal data</b> but aren’t classified.</div><a class="btn sm" href="#/policies">Review</a></div>` : ''}
         ${(drift.added || []).length ? `<p class="small muted"><b>New since the previous scan:</b> ${drift.added.map(esc).join(', ')}</p>` : ''}
         ${(s.notes || []).length ? `<ul class="small muted" style="margin:6px 0">${s.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
         <div class="card-h" style="margin:12px 0 0"><span class="faint small">${d ? 'Catalog database: ' + alink(d) : 'Scan to add it to the catalog'}</span>
-        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${c.id}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${c.id}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${c.id}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${c.id}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${c.id}">Remove</button></div></div></section>`;
+        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${c.id}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${c.id}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button><button class="btn sm" data-act="src-badload" data-id="${c.id}" title="Rebuild the warehouse with 45% of sales rows missing and a column half empty, then rescan">Simulate a bad load</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${c.id}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${c.id}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${c.id}">Remove</button></div></div></section>`;
     }).join('');
   }
   function sourceForm(c) {
@@ -1618,7 +1631,7 @@
       await runSync();
       const r = await api('POST', `/api/connections/${id}/scan`, {});
       const s = r.summary;
-      toast(`Scanned ${s.tables} tables and ${s.columns} columns · ${s.columnLineage} column lineage links${s.missing ? ` · ${s.missing} missing from source` : ''}`);
+      toast(`Scanned ${s.tables} tables and ${s.columns} columns · ${s.columnLineage} column lineage links${s.missing ? ` · ${s.missing} missing from source` : ''}${s.anomalies ? ` · ${s.anomalies} anomal${s.anomalies === 1 ? 'y' : 'ies'}` : ''}${s.detected ? ` · ${s.detected} column${s.detected === 1 ? '' : 's'} look personal` : ''}`);
     } catch (e) { toast(e.message); }
     SRC.busy[id] = false;
     await refreshNow();
@@ -1631,6 +1644,7 @@
         <h4 style="margin-top:16px">What each role can do</h4>${Object.entries(ROLE_HELP).map(([k, v]) => `<div class="row"><span class="pill ${k === 'admin' ? 'info' : k === 'viewer' ? 'grey' : 'ok'}" style="min-width:64px;justify-content:center">${k[0].toUpperCase() + k.slice(1)}</span><span class="small muted grow">${esc(v)}</span></div>`).join('')}</section>
       <div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
         <p class="faint small" style="margin-top:-4px">Tokens let scripts and other tools use the Cairn API as you, with your role. See <code>docs/API.md</code> in the Cairn folder.</p><div id="tokenList"><div class="empty">Loading…</div></div></section>
+      <section class="card"><div class="card-h"><h2>Backups</h2><button class="btn sm" data-act="backup-now">Back up now</button></div><div id="backupList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can see backups.')}</div></section>
       <section class="card"><div class="card-h"><h2>Audit log</h2><span class="faint small">Sign-ins, changes, scans and checks</span></div><div id="auditList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can view the audit log.')}</div></section></div>`;
   }
   const ACC = { list: [] };
@@ -1640,6 +1654,15 @@
       el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${t.id}">Revoke</button></div>`).join('') || empty('No tokens yet.');
     }).catch((e) => toast(e.message));
   }
+  function backupsHtml(r) {
+    const b = r.backups;
+    return `<p class="faint small" style="margin-top:-4px">${r.automatic ? `Cairn backs up automatically every ${r.everyHours} hours and keeps the newest ${r.keep}.` : 'Automatic backups are off.'} Restore one with <code>python3 server/manage.py restore &lt;file&gt;</code> while the server is stopped.</p>
+      ${b.length ? b.slice(0, 6).map((x) => `<div class="row"><div class="grow" style="min-width:0"><div class="ellipsis"><code>${esc(x.file)}</code></div><div class="faint small">${ago(x.at)} · ${(x.bytes / 1e6).toFixed(1)} MB</div></div></div>`).join('') + (b.length > 6 ? `<div class="faint small">+ ${b.length - 6} older</div>` : '') : empty('No backups yet.')}`;
+  }
+  function loadBackups() {
+    if (!can('admin')) return;
+    api('GET', '/api/backups').then((r) => { const el = $('#backupList'); if (el) el.innerHTML = backupsHtml(r); }).catch((e) => toast(e.message));
+  }
   function loadSettingsExtras() {
     loadTokens();
     if (!can('admin')) {
@@ -1647,6 +1670,7 @@
       if (el) el.innerHTML = `<div class="row">${avatar(db.currentUser)}<div class="grow"><b>${esc(me().name)}</b><div class="faint small">${esc(API.me.email)}</div></div><span class="pill ok">${esc(API.me.roleLabel)}</span></div><p class="faint small">An admin manages sign-ins and roles.</p>`;
       return;
     }
+    loadBackups();
     Promise.all([api('GET', '/api/accounts'), api('GET', '/api/audit?limit=60')]).then(([ac, au]) => {
       ACC.list = ac.accounts;
       const el = $('#acctList');
@@ -1742,7 +1766,9 @@
     if (mine.length) out.push(['tasks', `${mine.length} task${mine.length === 1 ? '' : 's'} waiting for you`, 'What’s waiting for me?']);
     if (fail) out.push(['quality', `“${fail.name}” is failing: what’s affected?`, `What breaks if ${A(fail.assetId).name} changes?`]);
     if (watched.size) out.push(['history', 'What changed in assets I follow?', 'What changed this week?']);
-    if (can('steward')) out.push(['policies', 'Which personal data has no policy?', 'Which personal data has no policy?']);
+    const found = detectedUnclassified().length;
+    if (found && can('editor')) out.push(['policies', `${found} column${found === 1 ? '' : 's'} look like personal data`, 'Which personal data has no policy?']);
+    else if (can('steward')) out.push(['policies', 'Which personal data has no policy?', 'Which personal data has no policy?']);
     const rev = byName('marts.revenue_monthly.net_revenue');
     if (rev) out.push(['lineage', 'Where does monthly revenue come from?', `Where does ${rev.name} come from?`]);
     out.push(['search', 'Show me customer tables', 'Show me customer tables']);
@@ -1903,6 +1929,17 @@
     'src-del': (el) => { const c = SRC.list.find((x) => x.id === el.dataset.id); if (!confirm(`Remove the source “${c.name}”? Its assets stay in the catalog.`)) return; api('DELETE', '/api/connections/' + c.id, {}).then(() => { toast('Source removed'); loadSources(); }).catch((e) => toast(e.message)); },
     'src-scan': (el) => scanSource(el.dataset.id),
     'src-test': (el) => api('POST', `/api/connections/${el.dataset.id}/test`, {}).then((r) => toast(r.ok ? `Connected · ${r.tables} tables or views found` : `Couldn’t connect: ${r.error}`)).catch((e) => toast(e.message)),
+    'src-badload': (el) => {
+      if (!confirm('Rebuild the demo warehouse with 45% of sales rows missing and the region column a third empty? Run the demo pipeline afterwards to put it right.')) return;
+      toast('Loading bad data into the demo warehouse…');
+      api('POST', '/api/demo/pipeline', { bad: true }).then((r) => refreshNow().then(() => { const n = (r.scan || {}).anomalies || 0; toast(n ? `Bad load scanned: ${n} anomal${n === 1 ? 'y' : 'ies'} detected and incidents opened` : 'Bad load scanned, but nothing looked unusual'); loadSources(); })).catch((e) => toast(e.message));
+    },
+    'classify-all': () => {
+      const list = detectedUnclassified();
+      if (!confirm(`Classify ${list.length} columns as the data they appear to hold?`)) return;
+      list.forEach(([a, d]) => { const before = a.classifications.slice(); a.classifications.push(d.suggest); recordVersion(a, [{ field: 'classifications', from: before, to: a.classifications.slice() }]); a.updatedAt = now(); log(a, 'classified', `${d.suggest} (detected ${d.type.toLowerCase()})`); });
+      save(); toast(`Classified ${list.length} columns`); render();
+    },
     'src-pipeline': (el) => {
       toast('Rebuilding the demo warehouse from its SQL models…');
       api('POST', '/api/demo/pipeline', {}).then((r) => refreshNow().then(() => { toast(`Rebuilt ${r.built.length} tables and rescanned. Freshness is now current.`); loadSources(); })).catch((e) => toast(e.message));
@@ -1924,6 +1961,7 @@
         <div class="row2"><label>Email<input name="email" type="email" required autocomplete="off"></label><label>Role<select name="role">${opts([['viewer', 'Viewer'], ['editor', 'Editor'], ['steward', 'Steward'], ['admin', 'Admin']], 'viewer')}</select></label></div>
         <label>Temporary password<input name="password" type="password" minlength="10" required autocomplete="new-password"><span class="faint small">At least 10 characters. Share it with the person privately.</span></label>${mActions('Create sign-in')}</form>`);
     },
+    'backup-now': () => { toast('Backing up…'); api('POST', '/api/backups', {}).then((r) => { const el = $('#backupList'); if (el) el.innerHTML = backupsHtml(r); toast(`Backed up to ${r.backups[0].file}`); }).catch((e) => toast(e.message)); },
     'token-new': () => openModal(`<form data-form="token" class="mform"><h2>New API token</h2><label>What will use it?<input name="name" required maxlength="80" placeholder="e.g. nightly dbt sync"></label><p class="faint small" style="margin:0">The token acts as you, with your ${esc(API.me.roleLabel)} role. You’ll see it once; store it like a password.</p>${mActions('Create token')}</form>`),
     'token-revoke': (el) => { if (!confirm('Revoke this token? Anything using it stops working immediately.')) return; api('DELETE', '/api/tokens/' + el.dataset.id, {}).then(() => { toast('Token revoked'); loadTokens(); }).catch((e) => toast(e.message)); },
     'token-copy': (el) => { const t = $('#newToken'); navigator.clipboard.writeText(t.value).then(() => toast('Copied'), () => { t.select(); toast('Press Ctrl/⌘+C to copy'); }); },
@@ -1988,7 +2026,7 @@
           ${db.users.map((u) => { const n = db.assets.filter((a) => a.steward === u.id).length, o = db.assets.filter((a) => a.owner === u.id).length; return `<div class="row">${avatar(u.id)}<div class="grow"><div style="font-weight:600">${esc(u.name)}${u.id === db.currentUser ? ' <span class="faint small">(you)</span>' : ''}</div><div class="faint small">${esc(u.role)}</div></div><span class="faint small">Owner of ${o} · Steward of ${n}</span></div>`; }).join('')}</section>
         <section class="card"><div class="card-h"><h2>Workspace data</h2></div>
           <p class="muted" style="margin-top:0">${API.on ? 'Stored on the Cairn server and shared by everyone who signs in. Every change is recorded in the audit log.' : 'All data is stored in this browser\'s local storage. Export a JSON snapshot to back it up or move it to another machine.'}</p>
-          <div class="actions"><button class="btn" data-act="export-json">${ic('download')} Export JSON</button><button class="btn" data-act="import-json">Import JSON</button><button class="btn danger" data-act="reset">Reset demo data</button></div>
+          <div class="actions"><button class="btn" data-act="export-json">${ic('download')} Export JSON</button><button class="btn" data-act="import-json">Import JSON</button>${!API.on || API.me.demo ? '<button class="btn danger" data-act="reset">Reset demo data</button>' : ''}</div>
           <dl class="kv" style="margin-top:18px;grid-template-columns:150px 1fr"><dt>Assets</dt><dd>${db.assets.length}</dd><dt>Relations</dt><dd>${db.relations.length}</dd><dt>Data products</dt><dd>${db.products.length}</dd><dt>Quality rules</dt><dd>${db.rules.length}</dd><dt>Tasks & incidents</dt><dd>${db.tasks.length}</dd><dt>KPI snapshots</dt><dd>${db.snapshots.length}</dd><dt>Schema version</dt><dd>${db.version}</dd>${API.on ? `<dt>Server revision</dt><dd>${API.rev}</dd>` : ''}</dl></section>
       </div>${API.on ? settingsExtras() : ''}`;
   }

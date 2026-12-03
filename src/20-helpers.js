@@ -154,10 +154,13 @@
     const missing = c.requiredColumns.filter((id) => !kidIds.includes(id));
     const pr = tableProfile(a), sc = score(a.id), failing = rulesFor(a.id).filter((r) => !rulePass(r));
     const ungoverned = kids.filter(sensitive).filter((x) => !governingPolicies(x).length);
+    const scope = new Set([a.id, ...kidIds]);
+    const openAnoms = db.tasks.filter((t) => t.anomaly && t.status === 'Open' && !t.recoveredAt && scope.has(t.assetId));
     const checks = [
       ['Schema', !missing.length, missing.length ? `Missing required column(s): ${missing.map((id) => (A(id) || { name: id }).name).join(', ')}` : `${c.requiredColumns.length} required column(s) present`],
       ['Freshness', pr.hours != null && pr.hours <= c.freshnessHours, pr.hours == null ? `No load timestamp found in the source · agreed within ${c.freshnessHours}h` : `Last loaded ${pr.freshness.toLowerCase()} · agreed within ${c.freshnessHours}h`],
       ['Quality', !failing.length && (sc == null || sc >= c.minQuality), sc == null ? 'No quality rules yet' : `Score ${sc.toFixed(1)}% · agreed ≥ ${c.minQuality}% · ${failing.length} failing rule(s)`],
+      ['Volume and completeness', !openAnoms.length, openAnoms.length ? `${openAnoms.length} open anomal${openAnoms.length === 1 ? 'y' : 'ies'}: ${openAnoms.map((t) => (t.note || '').split('. Detected')[0]).join('; ')}` : 'No unusual changes in row counts or empty values'],
       ['Security', !ungoverned.length, ungoverned.length ? `${ungoverned.length} sensitive column(s) not covered by a policy` : 'All sensitive columns are covered by a policy'],
     ];
     return { checks, ok: checks.every((x) => x[1]) };
@@ -168,6 +171,8 @@
     [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false }));
     if (db.notifications.length > 300) db.notifications.length = 300;
   }
+  /* columns whose values look like personal data but that aren't classified yet */
+  const detectedUnclassified = () => db.assets.filter((a) => a.live && (a.live.detected || []).length && !sensitive(a)).map((a) => [a, a.live.detected[0]]);
   function canDecide(t) {
     if (t.assignee === db.currentUser) return true;
     if (t.run) return API.on && can('admin');

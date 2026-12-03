@@ -15,7 +15,9 @@
     if (mine.length) out.push(['tasks', `${mine.length} task${mine.length === 1 ? '' : 's'} waiting for you`, 'What’s waiting for me?']);
     if (fail) out.push(['quality', `“${fail.name}” is failing: what’s affected?`, `What breaks if ${A(fail.assetId).name} changes?`]);
     if (watched.size) out.push(['history', 'What changed in assets I follow?', 'What changed this week?']);
-    if (can('steward')) out.push(['policies', 'Which personal data has no policy?', 'Which personal data has no policy?']);
+    const found = detectedUnclassified().length;
+    if (found && can('editor')) out.push(['policies', `${found} column${found === 1 ? '' : 's'} look like personal data`, 'Which personal data has no policy?']);
+    else if (can('steward')) out.push(['policies', 'Which personal data has no policy?', 'Which personal data has no policy?']);
     const rev = byName('marts.revenue_monthly.net_revenue');
     if (rev) out.push(['lineage', 'Where does monthly revenue come from?', `Where does ${rev.name} come from?`]);
     out.push(['search', 'Show me customer tables', 'Show me customer tables']);

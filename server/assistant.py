@@ -215,7 +215,7 @@ def privacy_facts(g, a):
         pool.update(c for c in g.out(t, 'contains') if (g.assets.get(c) or {}).get('type') == 'Column')
     cols = [g.assets[i] for i in pool if i in g.assets]
     classified = [c for c in cols if g.sensitive(c)]
-    unclassified = [c for c in cols if not g.sensitive(c) and LOOKS_SENSITIVE.search(c['name'])]
+    unclassified = [c for c in cols if not g.sensitive(c) and (LOOKS_SENSITIVE.search(c['name']) or (c.get('live') or {}).get('detected'))]
     ungoverned = [c for c in classified if not g.policies(c['id'])]
     down = g.walk([aid] + kids, 'down')
     reports = [g.assets[i] for i in down if (g.assets.get(i) or {}).get('type') == 'Report']
@@ -252,7 +252,7 @@ def global_answer(g, intent):
         cols = [a for a in g.assets.values() if a['type'] == 'Column']
         classified = [c for c in cols if g.sensitive(c)]
         ungoverned = [c for c in classified if not g.policies(c['id'])]
-        looks = [c for c in cols if not g.sensitive(c) and LOOKS_SENSITIVE.search(c['name'])]
+        looks = [c for c in cols if not g.sensitive(c) and (LOOKS_SENSITIVE.search(c['name']) or (c.get('live') or {}).get('detected'))]
         lines = [f'**{len(classified)} column(s)** are classified as personal or sensitive data, and **{len(ungoverned)}** of them have no governing policy.']
         if ungoverned:
             lines.append('**Not covered by a policy:**\n' + '\n'.join(f'- {c["name"]}' for c in sorted(ungoverned, key=lambda c: c['name'])[:12]))

@@ -347,3 +347,78 @@ Asking turns the page into a conversation. Questions appear on the right and ans
   - the start-page setting
   - "Ask Cairn what this affects" from an asset page
   - phone width for the front door, conversation and Overview
+
+---
+
+# Part 6: Production readiness, live PostgreSQL, detection and anomalies (Dec 3, 2026)
+
+## Production readiness
+- **Start without the demo.** `CAIRN_DEMO=0` skips the fictional company, the demo sign-ins and the demo sources. The first sign-in gets a clean starter workspace: one community, four domains and the default data model. In this mode, "Reset demo data" is refused.
+- **`server/manage.py`:**
+  - `create-admin` (the password is typed at a hidden prompt, or read from a named variable)
+  - `list-accounts` and `reset-password`
+  - `disable-demo`
+  - `backup`, `list-backups` and `restore`. Restore refuses to run while the server is up, and first saves the current workspace.
+- **Backups.** Cairn backs itself up every 24 hours using SQLite's online-backup method, which is safe while it runs, and keeps the newest 14. Interval, count and folder are configurable. Admins see backups in Settings and can click **Back up now**.
+- **[docs/DEPLOY.md](docs/DEPLOY.md):** a deployment guide covering:
+  - running as a service (systemd or launchd)
+  - HTTPS through Caddy or nginx, or built in
+  - step-by-step single sign-on for Okta and Entra ID
+  - backups and off-machine copies
+  - read-only database logins
+  - upgrades
+  - a pre-launch checklist
+  - every environment variable
+
+## Live PostgreSQL test
+I installed PostgreSQL 16 and the `psycopg2` driver (with your OK) and loaded the demo CRM: 5,003 customers, 18,000 orders and 39,089 order lines. I added a view joining all three tables, then pointed Cairn at it.
+
+The test found four real problems, all fixed:
+
+| Problem | Fix |
+|---|---|
+| The scan failed on a true/false column: PostgreSQL has no min/max for booleans | Booleans are profiled by counts only |
+| A second source with a same-named table (`crm.customers`) would have silently taken over the first source's catalog entries | A clashing name gets the database name in front (`harbor_pg.crm.customers`); both sources stay intact |
+| Lineage missed a source table in PostgreSQL views, which store joins as `FROM ((a JOIN b …) JOIN c …)` | The SQL reader ignores the brackets; all three tables and their column links are found |
+| **Privacy:** "Test against the source" showed real email addresses and birth dates as failing examples (full check runs already withheld them) | The preview withholds examples for personal columns too |
+
+After the fixes, everything works against live PostgreSQL: the scan (4 tables, 25 columns), the profiles, view lineage, all 8 check types including PostgreSQL-specific SQL, and Ask Cairn.
+
+## New: personal-data detection
+Each scan checks a sample of up to 200 values per column, in memory and never stored. It looks for:
+- email addresses
+- payment card numbers (checksum-verified)
+- IBANs (checksum-verified)
+- US Social Security numbers
+- phone numbers
+- IP addresses
+- dates of birth (from the column name together with date values)
+
+A column is flagged when 60% or more of its sample matches. Detected-but-unclassified columns appear in several places:
+- a "Looks like personal data" prompt on the column's page
+- a **Detected in the data** panel on Policies & Privacy, with **Classify all** for stewards
+- the Sources card
+- a front-door suggestion
+- Ask Cairn's privacy answers
+
+Examples from detected columns are never shown. On the demo, detection found `email_normalized` (96.5% email addresses) and both date-of-birth columns. Tests confirm no false alarms on codes, plain numbers, dates or a card number that fails its checksum.
+
+## New: anomaly detection
+Each scan compares a table's row count, and each column's share of empty values, with the recent normal: the median of the last seven normal scans. It flags:
+- rows falling by 30% or more
+- rows rising by 50% or more
+- empty values rising by 10 points or more
+
+Each anomaly opens an incident for the steward, with severity from the table's tier, and notifies followers. The same problem doesn't open duplicates. When the next scan is back to normal, the incident is marked "back to normal" and its owner is told. Scans that found an anomaly are kept out of the baseline, so a recovery isn't mistaken for a jump. Tests caught that one before release.
+
+Data contracts gained a **Volume and completeness** check, so an open anomaly on a table or its columns breaches the table's contract.
+
+To demo it, **Sources → edw → Simulate a bad load** rebuilds the warehouse with 45% of sales rows missing and a column a third empty:
+- A Critical incident: "Row count fell 45% to 21,495 (usually about 39,089)".
+- A second incident: "Empty values in region rose from 0.0% to 33.3%".
+- The sales contract reads **Breached**.
+- **Run demo pipeline** puts the data right. Both incidents are then marked back to normal, and the contract is honored again.
+
+## Verified
+- **Automated tests:** 81 pass. The 3 live-PostgreSQL tests also pass when pointed at the test database. New tests cover the detectors, false alarms, anomaly open/no-duplicate/recover, backups and restore, and a clean non-demo start with a command-line admin.
+- **README:** screenshots retaken with the new look, plus one of the detection panel.

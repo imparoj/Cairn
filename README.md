@@ -14,11 +14,16 @@ It runs on Python's standard library and plain JavaScript, so there's nothing to
 |---|---|
 | ![Column lineage](docs/screenshots/column-lineage.jpg) | ![Workflows](docs/screenshots/workflows.jpg) |
 
+| Personal data detected from the values themselves |
+|---|
+| ![Detected in the data](docs/screenshots/detected.jpg) |
+
 **Start with a question.** Cairn opens on a single box. Type a name to jump straight to it, or ask something like "What breaks if I drop this column?", "What's waiting for me?" or "Show me PII columns". Answers come with buttons to approve a step, open lineage or announce a change right there. The full dashboard is one click away under Overview, and anyone can make it their start page in Settings.
 
 **Highlights**
 - **Catalog and glossary:** a searchable catalog and business glossary, with tiers, certification, owners, stewards, followers, votes and version history.
-- **Connectors:** SQLite, CSV and PostgreSQL sources, with schema harvesting, data profiling and scheduled scans.
+- **Connectors:** SQLite, CSV and PostgreSQL sources (tested against a live PostgreSQL 16), with schema harvesting, data profiling and scheduled scans.
+- **Detection:** personal data found from the values themselves (emails, phone numbers, card numbers, IBANs, national IDs and IP addresses), plus anomaly alerts when row counts or empty values change sharply.
 - **Lineage:** column-level lineage read from your SQL, including `WITH` queries, plus impact analysis.
 - **Data quality:** live checks that report real failing rows, and an incident board.
 - **Contracts and privacy:** data contracts, policies and privacy checks.
@@ -28,6 +33,8 @@ It runs on Python's standard library and plain JavaScript, so there's nothing to
 - **Security and access:** sign-in with four roles, SSO (OpenID Connect), HTTPS, an audit log and a public REST API with personal tokens.
 
 Cairn is an independent project. It is not affiliated with Collibra or OpenMetadata.
+
+**Running it for your team?** See [docs/DEPLOY.md](docs/DEPLOY.md). It covers starting without the demo, running as a service, HTTPS, single sign-on with Okta or Entra, backups and read-only database logins.
 
 ## Run it
 
@@ -204,6 +211,8 @@ They need Python 3.9+. Node is needed for the end-to-end tests and openssl for t
 | `tools/build.py` | Builds `app.js` |
 | `server/api_v1.py` | The public API (see `docs/API.md`) |
 | `server/sso.py` | Single sign-on |
+| `server/manage.py` | Admin commands: first admin, backups, restore, password resets |
+| `docs/DEPLOY.md` | Running Cairn for a team |
 | `tests/` | Automated tests |
 | `seed.js` | Demo catalog for a fictional company, Harbor Outfitters |
 | `defaults.js` | Default data model and workflows (shared by the app and server) |

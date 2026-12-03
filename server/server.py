@@ -52,6 +52,10 @@ RANK = {r: i for i, r in enumerate(ROLES)}
 
 # Demo sign-ins (see README.md). Change CAIRN_DEMO_PASSWORD before first start to use your own.
 DEMO_PASSWORD = os.environ.get('CAIRN_DEMO_PASSWORD', 'harbor-demo')
+DEMO = os.environ.get('CAIRN_DEMO', '1') != '0'  # CAIRN_DEMO=0: no demo company, sign-ins or sources
+BACKUP_DIR = os.environ.get('CAIRN_BACKUP_DIR', os.path.join(DATA_DIR, 'backups'))
+BACKUP_HOURS = float(os.environ.get('CAIRN_BACKUP_HOURS', 24))  # 0 turns automatic backups off
+BACKUP_KEEP = int(os.environ.get('CAIRN_BACKUP_KEEP', 14))
 DEMO_ACCOUNTS = [('u1', 'priya@harbor.example', 'admin'), ('u2', 'marcus@harbor.example', 'steward'),
                  ('u3', 'elena@harbor.example', 'steward'), ('u4', 'tom@harbor.example', 'editor'),
                  ('u5', 'grace@harbor.example', 'viewer'), ('u6', 'sam@harbor.example', 'steward')]
@@ -221,10 +225,45 @@ def ensure_demo_accounts():
                 DEMO_PW_IN_USE.add(r['id'])
 
 
+def auto_backup():
+    """Take a backup if the newest one is older than BACKUP_HOURS."""
+    if BACKUP_HOURS <= 0 or store.is_empty():
+        return
+    newest = store.backups(BACKUP_DIR)
+    if newest:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(newest[0]['at'])).total_seconds() / 3600
+        if age < BACKUP_HOURS:
+            return
+    path = store.backup(BACKUP_DIR, keep=BACKUP_KEEP, label='auto')
+    store.audit('system', 'backup.create', os.path.basename(path), 'automatic')
+
+
+def starter_workspace(user_id):
+    """A clean workspace for real use (CAIRN_DEMO=0): one community, four domains, the default data model."""
+    d = {'version': 3, 'users': [u for u in store.collections(['users'])['users']],
+         'communities': [{'id': 'cm_office', 'name': 'Data Office', 'description': 'Enterprise data governance.'}],
+         'domains': [{'id': 'dm_glossary', 'name': 'Business Glossary', 'type': 'Glossary', 'communityId': 'cm_office', 'description': 'Agreed business terms and KPIs.'},
+                     {'id': 'dm_dictionary', 'name': 'Data Dictionary', 'type': 'Physical Data Dictionary', 'communityId': 'cm_office', 'description': 'Databases, tables and columns.'},
+                     {'id': 'dm_reports', 'name': 'Reports', 'type': 'Report Catalog', 'communityId': 'cm_office', 'description': 'Dashboards and reports.'},
+                     {'id': 'dm_policies', 'name': 'Policies', 'type': 'Policy Set', 'communityId': 'cm_office', 'description': 'Data policies and standards.'}],
+         'assets': [], 'relations': [], 'rules': [], 'tasks': [], 'activity': [], 'announcements': [], 'products': [],
+         'kpis': [], 'notifications': [], 'snapshots': [], 'views': {}}
+    store.replace_workspace(d, user_id)
+    with store.db() as c:
+        store.set_meta(c, 'started', now())
+    d2 = load_defaults()
+    store.write({'types': {'upsert': d2['types']}, 'reltypes': {'upsert': d2['reltypes']}, 'workflows': {'upsert': d2['workflows']}}, 'system')
+    store.audit(user_id, 'workspace.start', '', 'empty starter workspace')
+
+
 def scheduler_loop():
-    """Run scheduled scans, then re-run the checks on that source's assets."""
+    """Run scheduled scans (then re-run the checks on that source's assets) and automatic backups."""
     while True:
         time.sleep(30)
+        try:
+            auto_backup()
+        except Exception:
+            traceback.print_exc()
         try:
             if store.is_empty():
                 continue
@@ -481,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
             extra = {'demoPassword': a['id'] in DEMO_PW_IN_USE}
             if a['role'] == 'admin':
                 extra['demoPasswordAccounts'] = len(DEMO_PW_IN_USE)
-            return self.send(200, dict(me, empty=store.is_empty(), assistantModel=assistant.MODEL, viaToken=bool(self.bearer()), **extra))
+            return self.send(200, dict(me, empty=store.is_empty(), demo=DEMO, assistantModel=assistant.MODEL, viaToken=bool(self.bearer()), **extra))
         if verb == 'POST' and p == '/api/me/password':
             cur, new = data.get('current') or '', data.get('password') or ''
             if not store.check_login(a['email'], cur):
@@ -497,7 +536,11 @@ class Handler(BaseHTTPRequestHandler):
             store.audit(a['email'], 'auth.password_changed')
             return self.send(200, {'ok': True}, headers={'Set-Cookie': self.cookie(tok)})
         if verb == 'GET' and p == '/api/workspace':
-            if store.is_empty():
+            if store.is_empty() and not DEMO:
+                with store.lock:
+                    if store.is_empty() and not store.meta_value('started'):
+                        starter_workspace(a['user_id'])
+            if store.is_empty() and DEMO:
                 return self.send(200, {'empty': True})
             ws, rev, revs = store.workspace(a['user_id'])
             return self.send(200, {'workspace': ws, 'rev': rev, 'revs': revs, 'roles': roles_by_user()})
@@ -517,6 +560,8 @@ class Handler(BaseHTTPRequestHandler):
         if verb == 'POST' and p in ('/api/reset', '/api/import'):
             if not self.need('admin'):
                 return
+            if p == '/api/reset' and not DEMO:
+                return self.err(400, 'Reset only applies to the demo workspace. Restore a backup instead.')
             if p == '/api/import':
                 ws = data.get('workspace')
                 if not isinstance(ws, dict) or not isinstance(ws.get('assets'), list):
@@ -552,6 +597,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.connections(verb, p, a, data)
         if p.startswith('/api/accounts'):
             return self.accounts(verb, p, a, data)
+        if p == '/api/backups':
+            if not self.need('admin'):
+                return
+            if verb == 'POST':
+                path = store.backup(BACKUP_DIR, keep=BACKUP_KEEP, label='manual')
+                store.audit(a['email'], 'backup.create', os.path.basename(path))
+            return self.send(200, {'backups': [{k: b[k] for k in ('file', 'bytes', 'at')} for b in store.backups(BACKUP_DIR)],
+                                   'automatic': BACKUP_HOURS > 0, 'everyHours': BACKUP_HOURS, 'keep': BACKUP_KEEP})
         if verb == 'GET' and p == '/api/audit':
             if not self.need('admin'):
                 return
@@ -560,8 +613,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.need('steward'):
                 return
             import build_demo
-            built = build_demo.run_pipeline()
-            store.audit(a['email'], 'demo.pipeline', 'edw', f'{len(built)} models')
+            bad = bool(data.get('bad'))
+            built = build_demo.run_pipeline(bad=bad)
+            store.audit(a['email'], 'demo.bad_load' if bad else 'demo.pipeline', 'edw', f'{len(built)} models')
             conn = store.connection('cn_edw')
             summary = sources.scan(store, conn, ROOT, a['user_id']) if conn else None
             return self.send(200, {'built': built, 'scan': summary, 'rev': store.rev()})
@@ -629,9 +683,11 @@ class Handler(BaseHTTPRequestHandler):
         if column and not spec.get('column') and spec.get('kind') not in ('sql', 'row_count'):
             spec['column'] = column
         try:
+            a0 = assets.get(rule['assetId']) or {}
+            sens = bool(set(a0.get('classifications') or []) & {'PII', 'Sensitive'}) or bool(sources.SENSITIVE_NAME.search(spec.get('column') or ''))
             src = sources.open_source(conn, ROOT)
             try:
-                res = sources.run_check(src, table, spec)
+                res = sources.run_check(src, table, spec, sensitive=sens)
             finally:
                 src.close()
         except Exception as e:
@@ -822,8 +878,11 @@ def main():
     if build.build():
         print('Rebuilt app.js from src/')
     store = Store(os.path.join(DATA_DIR, 'cairn.db'))
-    ensure_demo_accounts()
-    ensure_demo_connections()
+    if DEMO:
+        ensure_demo_accounts()
+        ensure_demo_connections()
+    elif not store.accounts():
+        print('No sign-ins yet. Create the first admin:  python3 server/manage.py create-admin --email you@company.com --name "Your Name"')
     if ensure_metamodel():
         print('Added the default data model and workflows')
     threading.Thread(target=scheduler_loop, daemon=True).start()

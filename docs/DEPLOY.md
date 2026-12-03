@@ -1,0 +1,224 @@
+# Running Cairn for real
+
+This guide takes Cairn from the demo on your laptop to a server your team signs in to. It covers:
+
+- starting without the demo
+- running Cairn as a service
+- HTTPS
+- single sign-on
+- backups
+- connecting your databases
+- upgrades
+
+## 1. What you need
+
+- A Linux or macOS machine with **Python 3.9 or later**. Cairn uses only Python's standard library.
+- A domain name, such as `cairn.yourcompany.com`, if people will reach it from outside that machine.
+- Optional extras:
+
+| Extra | Install with |
+|---|---|
+| PostgreSQL sources | `pip install psycopg2-binary` |
+| Claude-written answers in Ask Cairn | `pip install anthropic`, then set `ANTHROPIC_API_KEY` |
+
+Cairn stores everything in one SQLite file (`data/cairn.db`). That comfortably serves a team of tens of people. Plan to move storage to PostgreSQL before you reach hundreds of active users.
+
+## 2. Start without the demo
+
+```bash
+git clone https://github.com/imparoj/Cairn.git && cd Cairn
+export CAIRN_DEMO=0
+python3 server/manage.py create-admin --email you@yourcompany.com --name "Your Name"
+python3 server/server.py
+```
+
+With `CAIRN_DEMO=0`, Cairn skips the fictional company, the six demo sign-ins and the demo sources. The first sign-in gets a clean workspace containing:
+
+- one community, "Data Office"
+- four domains: Business Glossary, Data Dictionary, Reports and Policies
+- the default asset types, relation types and workflows
+
+You can rename or replace all of these.
+
+Add people in **Settings → Sign-ins & roles**, or from the command line:
+
+```bash
+python3 server/manage.py create-admin --email someone@yourcompany.com --name "Someone" --role editor
+```
+
+If you started with the demo by mistake, turn its sign-ins off:
+
+```bash
+python3 server/manage.py disable-demo
+```
+
+## 3. Run it as a service
+
+**Linux (systemd).** Save this as `/etc/systemd/system/cairn.service`, adjusting the paths and user:
+
+```ini
+[Unit]
+Description=Cairn data governance
+After=network.target
+
+[Service]
+User=cairn
+WorkingDirectory=/opt/cairn
+Environment=CAIRN_DEMO=0
+Environment=CAIRN_SECURE_COOKIES=1
+EnvironmentFile=-/etc/cairn.env
+ExecStart=/usr/bin/python3 server/server.py --host 127.0.0.1 --port 8765
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then enable and start it:
+
+```bash
+sudo systemctl enable --now cairn
+```
+
+Put secrets in `/etc/cairn.env`, readable only by root and the `cairn` user. Examples are the SSO client secret and database password variables.
+
+**macOS (launchd).** Create `~/Library/LaunchAgents/com.yourcompany.cairn.plist` with `ProgramArguments` set to `python3 /path/to/Cairn/server/server.py`, `WorkingDirectory` set to the Cairn folder and `KeepAlive` set to true. Then run `launchctl load` on it.
+
+## 4. HTTPS
+
+**Option A: a reverse proxy (recommended).** The proxy handles certificates and passes traffic to Cairn on `127.0.0.1:8765`. With [Caddy](https://caddyserver.com), a two-line `Caddyfile` gets and renews certificates automatically:
+
+```
+cairn.yourcompany.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+With nginx, proxy `location /` to `http://127.0.0.1:8765` and pass the `Host` header.
+
+Either way, set `CAIRN_SECURE_COOKIES=1` so sign-in cookies are only sent over HTTPS.
+
+**Option B: Cairn serves HTTPS itself.**
+
+```bash
+python3 server/server.py --host 0.0.0.0 --port 443 --cert /etc/ssl/cairn/fullchain.pem --key /etc/ssl/cairn/privkey.pem
+```
+
+Cookies are then marked secure automatically, and every response tells browsers to use HTTPS only. Binding to port 443 needs extra permission on most systems, which is one reason a proxy is simpler.
+
+## 5. Single sign-on
+
+Cairn works with any OpenID Connect provider. People sign in with your identity provider, and their **role still comes from Cairn**. Password sign-in keeps working alongside it, for example for a break-glass admin.
+
+**Okta**
+
+1. In Okta, go to **Applications → Create App Integration → OIDC → Web Application**.
+2. Set the sign-in redirect URI to `https://cairn.yourcompany.com/api/sso/callback`.
+3. Assign the people or groups who should use Cairn.
+4. Copy the **Client ID** and **Client secret**. Your issuer is `https://<your-org>.okta.com`.
+
+**Microsoft Entra ID**
+
+1. In Entra, go to **App registrations → New registration**, with platform **Web** and redirect URI `https://cairn.yourcompany.com/api/sso/callback`.
+2. Under **Certificates & secrets**, create a client secret.
+3. Under **API permissions**, make sure `openid`, `email` and `profile` are granted.
+4. Your issuer is `https://login.microsoftonline.com/<tenant-id>/v2.0`.
+
+**Then, for any provider**, add these to `/etc/cairn.env` and restart Cairn:
+
+```
+CAIRN_PUBLIC_URL=https://cairn.yourcompany.com
+CAIRN_OIDC_ISSUER=https://<your-org>.okta.com
+CAIRN_OIDC_CLIENT_ID=...
+CAIRN_OIDC_CLIENT_SECRET=...
+CAIRN_OIDC_LABEL=Okta
+# Optional:
+CAIRN_OIDC_ALLOWED_DOMAINS=yourcompany.com
+CAIRN_OIDC_NEW_USER_ROLE=viewer
+```
+
+`CAIRN_OIDC_NEW_USER_ROLE` controls what happens to people without a Cairn sign-in. If you set it, they get a sign-in with that role the first time they authenticate. If you leave it unset, only people an admin has already added can sign in.
+
+## 6. Backups
+
+- **Automatic:** Cairn backs itself up every 24 hours into `data/backups/` and keeps the newest 14.
+  - `CAIRN_BACKUP_HOURS` changes the interval; `0` turns automatic backups off.
+  - `CAIRN_BACKUP_KEEP` changes how many are kept.
+  - `CAIRN_BACKUP_DIR` changes the folder.
+- **Safe while running:** backups use SQLite's online-backup method, so Cairn keeps running while they're taken.
+- **Take one now:** use **Settings → Backups → Back up now**, or run `python3 server/manage.py backup`.
+- **List them:** run `python3 server/manage.py list-backups`.
+- **Restore:** stop Cairn, then run the command below. Cairn first saves the current workspace as a `before-restore` backup.
+
+  ```bash
+  python3 server/manage.py restore data/backups/<file>
+  ```
+- **Keep copies elsewhere.** Backups on the same disk don't protect against losing that disk. Sync `data/backups/` to object storage or another machine, for example with a nightly `rsync` or `rclone` job.
+
+## 7. Connect your databases
+
+Give Cairn a **read-only** login. Cairn only ever reads, but a read-only account guarantees it.
+
+For PostgreSQL:
+
+```sql
+CREATE ROLE cairn_reader LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE analytics TO cairn_reader;
+GRANT USAGE ON SCHEMA public, analytics TO cairn_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public, analytics TO cairn_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public, analytics GRANT SELECT ON TABLES TO cairn_reader;
+```
+
+Put the password in `/etc/cairn.env` (for example `ANALYTICS_DB_PASSWORD=...`). Then add the source in **Sources → Add source**:
+
+- Type: PostgreSQL
+- Your host, port, database and user
+- Schemas, for example `public, analytics`
+- **Password environment variable:** `ANALYTICS_DB_PASSWORD`. Cairn never stores database passwords.
+
+Choose a scan schedule and you're set.
+
+What a scan does:
+- **Profiles every column** and checks a sample of values for personal data, offered as one-click classifications.
+- **Flags unusual changes** (rows falling by 30% or more, rising by 50% or more, or a column's empty values rising by 10 points or more) and opens an incident for the owner.
+- **Reads lineage** from the source's views. For tables built by a transformation tool, point **SQL models folder** at the folder of SELECT statements, as in `demo/models/`.
+- **Keeps clashing names apart.** If two sources contain a table with the same name, the second one appears in the catalog with its database name in front (for example `analytics_pg.crm.customers`).
+
+**Testing the PostgreSQL connector.** The test suite has a live PostgreSQL test. It needs a database loaded with the demo CRM under schema `crm`; that's how it was verified against PostgreSQL 16.
+
+```bash
+CAIRN_TEST_PG=host:port:database:user python3 -m unittest discover -s tests -t tests
+```
+
+## 8. Upgrading
+
+```bash
+cd /opt/cairn && python3 server/manage.py backup && git pull && sudo systemctl restart cairn
+```
+
+Workspaces from older versions upgrade themselves on start, and nothing is deleted. The app rebuilds `app.js` from `src/` on start.
+
+## 9. Before you invite people: checklist
+
+- [ ] Started with `CAIRN_DEMO=0`, or ran `manage.py disable-demo`. The Settings page warns while any demo password is still in use.
+- [ ] Reached only over HTTPS, with `CAIRN_SECURE_COOKIES=1` behind a proxy.
+- [ ] Cairn listens on `127.0.0.1`, not on `0.0.0.0`, unless it serves HTTPS itself.
+- [ ] Single sign-on configured, and a password admin kept for emergencies.
+- [ ] Backups copied off the machine.
+- [ ] Database sources use read-only logins, with their passwords in environment variables.
+- [ ] `ANTHROPIC_API_KEY` set if you want Claude to write Ask Cairn's answers. Only facts computed from the catalog are sent, never row-level data.
+
+## Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `CAIRN_DEMO` | `1` | `0` starts without the demo company, sign-ins and sources |
+| `CAIRN_DATA_DIR` | `./data` | Where the workspace lives |
+| `CAIRN_SECURE_COOKIES` | off | `1` marks cookies secure when a proxy handles HTTPS |
+| `CAIRN_TLS_CERT`, `CAIRN_TLS_KEY` | none | The same as `--cert` / `--key` |
+| `CAIRN_BACKUP_HOURS` / `_KEEP` / `_DIR` | `24` / `14` / `data/backups` | Automatic backups |
+| `CAIRN_PUBLIC_URL` | none | The address people use; needed for SSO |
+| `CAIRN_OIDC_*` | none | Single sign-on (see section 5) |
+| `CAIRN_DEMO_PASSWORD` | `harbor-demo` | Password for the demo sign-ins, set before the first start |
+| `ANTHROPIC_API_KEY` | none | Lets Claude write Ask Cairn's answers |
+| `HOST`, `PORT` | `127.0.0.1`, `8765` | The same as `--host` / `--port` |

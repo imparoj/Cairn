@@ -4,9 +4,9 @@
     'add-to-product': 'editor', 'edit-product': 'editor', 'product-add': 'editor', 'product-remove': 'editor', 'delete-product': 'steward', 'edit-kpi': 'steward',
     'add-rel': 'editor', 'del-rel': 'editor', 'add-rule': 'editor', 'del-rule': 'editor', 'run-checks': 'editor', 'apply-cls': 'editor', 'add-domain': 'steward',
     'add-community': 'steward', 'add-user': 'admin', 'gl-import': 'editor', 'import-json': 'admin', reset: 'admin', 'del-contract': 'steward',
-    'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward',
+    'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward', 'src-badload': 'steward', 'classify-all': 'steward',
     'model-type': 'admin', 'model-rel': 'admin', 'model-wf': 'admin', 'model-type-del': 'admin', 'model-rel-del': 'admin', 'model-wf-del': 'admin', 'model-wf-toggle': 'admin', 'request-cert': 'editor',
-    'add-account': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
+    'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
   };
   function allowed(el) {
     if (!API.on) return true;

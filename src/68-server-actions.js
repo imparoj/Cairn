@@ -10,6 +10,17 @@
     'src-del': (el) => { const c = SRC.list.find((x) => x.id === el.dataset.id); if (!confirm(`Remove the source “${c.name}”? Its assets stay in the catalog.`)) return; api('DELETE', '/api/connections/' + c.id, {}).then(() => { toast('Source removed'); loadSources(); }).catch((e) => toast(e.message)); },
     'src-scan': (el) => scanSource(el.dataset.id),
     'src-test': (el) => api('POST', `/api/connections/${el.dataset.id}/test`, {}).then((r) => toast(r.ok ? `Connected · ${r.tables} tables or views found` : `Couldn’t connect: ${r.error}`)).catch((e) => toast(e.message)),
+    'src-badload': (el) => {
+      if (!confirm('Rebuild the demo warehouse with 45% of sales rows missing and the region column a third empty? Run the demo pipeline afterwards to put it right.')) return;
+      toast('Loading bad data into the demo warehouse…');
+      api('POST', '/api/demo/pipeline', { bad: true }).then((r) => refreshNow().then(() => { const n = (r.scan || {}).anomalies || 0; toast(n ? `Bad load scanned: ${n} anomal${n === 1 ? 'y' : 'ies'} detected and incidents opened` : 'Bad load scanned, but nothing looked unusual'); loadSources(); })).catch((e) => toast(e.message));
+    },
+    'classify-all': () => {
+      const list = detectedUnclassified();
+      if (!confirm(`Classify ${list.length} columns as the data they appear to hold?`)) return;
+      list.forEach(([a, d]) => { const before = a.classifications.slice(); a.classifications.push(d.suggest); recordVersion(a, [{ field: 'classifications', from: before, to: a.classifications.slice() }]); a.updatedAt = now(); log(a, 'classified', `${d.suggest} (detected ${d.type.toLowerCase()})`); });
+      save(); toast(`Classified ${list.length} columns`); render();
+    },
     'src-pipeline': (el) => {
       toast('Rebuilding the demo warehouse from its SQL models…');
       api('POST', '/api/demo/pipeline', {}).then((r) => refreshNow().then(() => { toast(`Rebuilt ${r.built.length} tables and rescanned. Freshness is now current.`); loadSources(); })).catch((e) => toast(e.message));
@@ -31,6 +42,7 @@
         <div class="row2"><label>Email<input name="email" type="email" required autocomplete="off"></label><label>Role<select name="role">${opts([['viewer', 'Viewer'], ['editor', 'Editor'], ['steward', 'Steward'], ['admin', 'Admin']], 'viewer')}</select></label></div>
         <label>Temporary password<input name="password" type="password" minlength="10" required autocomplete="new-password"><span class="faint small">At least 10 characters. Share it with the person privately.</span></label>${mActions('Create sign-in')}</form>`);
     },
+    'backup-now': () => { toast('Backing up…'); api('POST', '/api/backups', {}).then((r) => { const el = $('#backupList'); if (el) el.innerHTML = backupsHtml(r); toast(`Backed up to ${r.backups[0].file}`); }).catch((e) => toast(e.message)); },
     'token-new': () => openModal(`<form data-form="token" class="mform"><h2>New API token</h2><label>What will use it?<input name="name" required maxlength="80" placeholder="e.g. nightly dbt sync"></label><p class="faint small" style="margin:0">The token acts as you, with your ${esc(API.me.roleLabel)} role. You’ll see it once; store it like a password.</p>${mActions('Create token')}</form>`),
     'token-revoke': (el) => { if (!confirm('Revoke this token? Anything using it stops working immediately.')) return; api('DELETE', '/api/tokens/' + el.dataset.id, {}).then(() => { toast('Token revoked'); loadTokens(); }).catch((e) => toast(e.message)); },
     'token-copy': (el) => { const t = $('#newToken'); navigator.clipboard.writeText(t.value).then(() => toast('Copied'), () => { t.select(); toast('Press Ctrl/⌘+C to copy'); }); },

@@ -631,3 +631,10 @@ body.front-page .sync { margin-left: 0; }
   .cairn-mark .mark-sheen { display: none; }
   .front-tile:hover { transform: none; }
 }
+
+/* ---------- v10: detection and anomalies ---------- */
+.notice.anomaly { background: var(--bad-soft); color: var(--bad); }
+.notice.detect { background: var(--info-soft); color: var(--info); }
+.notice.anomaly .btn, .notice.detect .btn:not(.primary) { color: var(--text); }
+.detect-card { margin-bottom: 16px; }
+.detect-card h2 .ic { width: 16px; height: 16px; vertical-align: -2px; color: var(--accent); }

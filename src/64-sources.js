@@ -22,10 +22,12 @@
         ${s.error ? `<div class="notice small" style="background:var(--bad-soft);color:var(--bad)"><div class="grow">${esc(s.error)}</div></div>` : ''}
         ${c.last_scan && !s.error ? `<div class="src-stats"><div><b>${fmtNum(s.tables || 0)}</b><span>tables</span></div><div><b>${fmtNum(s.columns || 0)}</b><span>columns</span></div><div><b>${fmtNum(s.tableLineage || 0)}</b><span>table links</span></div><div><b>${fmtNum(s.columnLineage || 0)}</b><span>column links</span></div><div><b>${ago(c.last_scan)}</b><span>last scan · ${s.seconds}s</span></div></div>` : ''}
         ${driftList.length ? `<div class="notice small"><div class="grow"><b>Schema change detected:</b> ${driftList.map(esc).join(', ')} ${driftList.length === 1 ? 'is' : 'are'} no longer in the source. Owners and followers were notified.</div></div>` : ''}
+        ${s.anomalies ? `<div class="notice anomaly small"><div class="grow"><b>${s.anomalies} anomal${s.anomalies === 1 ? 'y' : 'ies'} in the last scan.</b> Incidents were opened for the owners.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
+        ${s.detected ? `<div class="notice detect small"><div class="grow"><b>${s.detected} column${s.detected === 1 ? '' : 's'} look like personal data</b> but aren’t classified.</div><a class="btn sm" href="#/policies">Review</a></div>` : ''}
         ${(drift.added || []).length ? `<p class="small muted"><b>New since the previous scan:</b> ${drift.added.map(esc).join(', ')}</p>` : ''}
         ${(s.notes || []).length ? `<ul class="small muted" style="margin:6px 0">${s.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
         <div class="card-h" style="margin:12px 0 0"><span class="faint small">${d ? 'Catalog database: ' + alink(d) : 'Scan to add it to the catalog'}</span>
-        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${c.id}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${c.id}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${c.id}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${c.id}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${c.id}">Remove</button></div></div></section>`;
+        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${c.id}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${c.id}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button><button class="btn sm" data-act="src-badload" data-id="${c.id}" title="Rebuild the warehouse with 45% of sales rows missing and a column half empty, then rescan">Simulate a bad load</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${c.id}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${c.id}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${c.id}">Remove</button></div></div></section>`;
     }).join('');
   }
   function sourceForm(c) {
@@ -50,7 +52,7 @@
       await runSync();
       const r = await api('POST', `/api/connections/${id}/scan`, {});
       const s = r.summary;
-      toast(`Scanned ${s.tables} tables and ${s.columns} columns · ${s.columnLineage} column lineage links${s.missing ? ` · ${s.missing} missing from source` : ''}`);
+      toast(`Scanned ${s.tables} tables and ${s.columns} columns · ${s.columnLineage} column lineage links${s.missing ? ` · ${s.missing} missing from source` : ''}${s.anomalies ? ` · ${s.anomalies} anomal${s.anomalies === 1 ? 'y' : 'ies'}` : ''}${s.detected ? ` · ${s.detected} column${s.detected === 1 ? '' : 's'} look personal` : ''}`);
     } catch (e) { toast(e.message); }
     SRC.busy[id] = false;
     await refreshNow();

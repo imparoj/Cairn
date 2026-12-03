@@ -4,6 +4,7 @@
         <h4 style="margin-top:16px">What each role can do</h4>${Object.entries(ROLE_HELP).map(([k, v]) => `<div class="row"><span class="pill ${k === 'admin' ? 'info' : k === 'viewer' ? 'grey' : 'ok'}" style="min-width:64px;justify-content:center">${k[0].toUpperCase() + k.slice(1)}</span><span class="small muted grow">${esc(v)}</span></div>`).join('')}</section>
       <div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
         <p class="faint small" style="margin-top:-4px">Tokens let scripts and other tools use the Cairn API as you, with your role. See <code>docs/API.md</code> in the Cairn folder.</p><div id="tokenList"><div class="empty">Loading…</div></div></section>
+      <section class="card"><div class="card-h"><h2>Backups</h2><button class="btn sm" data-act="backup-now">Back up now</button></div><div id="backupList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can see backups.')}</div></section>
       <section class="card"><div class="card-h"><h2>Audit log</h2><span class="faint small">Sign-ins, changes, scans and checks</span></div><div id="auditList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can view the audit log.')}</div></section></div>`;
   }
   const ACC = { list: [] };
@@ -13,6 +14,15 @@
       el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${t.id}">Revoke</button></div>`).join('') || empty('No tokens yet.');
     }).catch((e) => toast(e.message));
   }
+  function backupsHtml(r) {
+    const b = r.backups;
+    return `<p class="faint small" style="margin-top:-4px">${r.automatic ? `Cairn backs up automatically every ${r.everyHours} hours and keeps the newest ${r.keep}.` : 'Automatic backups are off.'} Restore one with <code>python3 server/manage.py restore &lt;file&gt;</code> while the server is stopped.</p>
+      ${b.length ? b.slice(0, 6).map((x) => `<div class="row"><div class="grow" style="min-width:0"><div class="ellipsis"><code>${esc(x.file)}</code></div><div class="faint small">${ago(x.at)} · ${(x.bytes / 1e6).toFixed(1)} MB</div></div></div>`).join('') + (b.length > 6 ? `<div class="faint small">+ ${b.length - 6} older</div>` : '') : empty('No backups yet.')}`;
+  }
+  function loadBackups() {
+    if (!can('admin')) return;
+    api('GET', '/api/backups').then((r) => { const el = $('#backupList'); if (el) el.innerHTML = backupsHtml(r); }).catch((e) => toast(e.message));
+  }
   function loadSettingsExtras() {
     loadTokens();
     if (!can('admin')) {
@@ -20,6 +30,7 @@
       if (el) el.innerHTML = `<div class="row">${avatar(db.currentUser)}<div class="grow"><b>${esc(me().name)}</b><div class="faint small">${esc(API.me.email)}</div></div><span class="pill ok">${esc(API.me.roleLabel)}</span></div><p class="faint small">An admin manages sign-ins and roles.</p>`;
       return;
     }
+    loadBackups();
     Promise.all([api('GET', '/api/accounts'), api('GET', '/api/audit?limit=60')]).then(([ac, au]) => {
       ACC.list = ac.accounts;
       const el = $('#acctList');

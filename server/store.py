@@ -84,6 +84,10 @@ class Store:
     def set_meta(self, c, k, v):
         c.execute('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', (k, str(v)))
 
+    def meta_value(self, k):
+        with self.db() as c:
+            return self.meta(c, k)
+
     def rev(self, c=None):
         if c is None:
             with self.db() as c2:
@@ -333,6 +337,38 @@ class Store:
         with self.db() as c:
             c.execute('DELETE FROM sessions WHERE token_hash=?', (hashlib.sha256((token or '').encode()).hexdigest(),))
             c.commit()
+
+    # ---------- backups ----------
+    def backup(self, dest_dir, keep=14, label='manual'):
+        """Copy the live database with SQLite's online-backup API (safe while Cairn runs). Keeps the newest `keep`."""
+        os.makedirs(dest_dir, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+        path = os.path.join(dest_dir, f'cairn-{stamp}-{label}.db')
+        src, dst = sqlite3.connect(self.path), sqlite3.connect(path)
+        try:
+            with self.lock:
+                src.backup(dst)
+        finally:
+            src.close()
+            dst.close()
+        for old in self.backups(dest_dir)[keep:]:
+            try:
+                os.remove(old['path'])
+            except OSError:
+                pass
+        return path
+
+    @staticmethod
+    def backups(dest_dir):
+        if not os.path.isdir(dest_dir):
+            return []
+        out = []
+        for f in os.listdir(dest_dir):
+            if f.startswith('cairn-') and f.endswith('.db'):
+                p = os.path.join(dest_dir, f)
+                out.append({'file': f, 'path': p, 'bytes': os.path.getsize(p),
+                            'at': datetime.fromtimestamp(os.path.getmtime(p), timezone.utc).isoformat()})
+        return sorted(out, key=lambda b: b['file'], reverse=True)
 
     # ---------- API tokens (for scripts and integrations) ----------
     def create_token(self, account_id, name):
