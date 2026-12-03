@@ -279,11 +279,14 @@ def narrate(g, a, intent, f):
         ups = f['upstream']
         if not ups:
             return f'Cairn has no recorded upstream sources for **{n}**. If it is loaded by a pipeline, scan that source or add a "feeds data to" relation.'
-        lines = [f'**{n}** is built from {len(ups)} upstream asset{"s" if len(ups) != 1 else ""}:']
-        for u in ups[:12]:
-            ex = f' — `{u["expr"]}`' if u.get('expr') and u['hops'] == 1 else ''
-            lines.append(f'- {g.name(u["id"])} ({u["hops"]} hop{"s" if u["hops"] > 1 else ""} away){ex}')
-        return '\n'.join(lines)
+        direct = [u for u in ups if u['hops'] == 1]
+        far = len(ups) - len(direct)
+        lines = [f'**{n}** is built from {len(ups)} upstream asset{"s" if len(ups) != 1 else ""}: {len(direct)} direct'
+                 + (f' and {far} further upstream.' if far else '.')]
+        for u in direct[:6]:
+            ex = f' — `{u["expr"]}`' if u.get('expr') else ''
+            lines.append(f'- {g.name(u["id"])}{ex}')
+        return lines[0] + ('\n\nDirectly from:\n' + '\n'.join(lines[1:]) if len(lines) > 1 else '')
     if intent == 'owner':
         o, s = a.get('owner'), a.get('steward')
         return (f'**{n}** is owned by **{g.uname(o) if o else "nobody yet"}**' + (f' and stewarded by **{g.uname(s)}**' if s else ' and has no steward') +

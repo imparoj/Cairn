@@ -563,3 +563,71 @@ body.front-page .topbar > .btn.primary { margin-left: auto; }
 
 .convo-box .ask-suggest { top: auto; bottom: calc(100% - 8px); }
 body.front-page .sync { margin-left: 0; }
+
+/* ---------- v9: depth — ambient background, glass surfaces, the animated Cairn mark ---------- */
+:root { --aurora-o: .20; --aurora-1: #2fb3aa; --aurora-2: #6574dc; --aurora-3: #7fd6cf; --glass: rgba(255, 255, 255, .62); --glass-line: rgba(255, 255, 255, .7); --glow: rgba(15, 110, 106, .22); }
+@media (prefers-color-scheme: dark) { :root { --aurora-o: .26; --aurora-1: #1f9f97; --aurora-2: #4a58c9; --aurora-3: #2c8f9a; --glass: rgba(22, 30, 34, .55); --glass-line: rgba(255, 255, 255, .07); --glow: rgba(47, 179, 170, .25); } }
+
+/* the background: three soft light fields drifting over a fading dot grid */
+.aurora { position: fixed; top: 58px; left: 228px; right: 0; bottom: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.login .aurora { top: 0; left: 0; }
+.aurora span { position: absolute; width: 44vmax; height: 44vmax; border-radius: 50%; filter: blur(80px); opacity: var(--aurora-o); will-change: transform; }
+.aurora span:nth-child(1) { background: var(--aurora-1); top: -22%; left: 4%; animation: drift-a 26s ease-in-out infinite alternate; }
+.aurora span:nth-child(2) { background: var(--aurora-2); top: 12%; right: -16%; animation: drift-b 33s ease-in-out infinite alternate; }
+.aurora span:nth-child(3) { background: var(--aurora-3); bottom: -30%; left: 28%; animation: drift-c 39s ease-in-out infinite alternate; }
+.aurora::after { content: ""; position: absolute; inset: 0; background-image: radial-gradient(var(--border-strong) 1px, transparent 1.2px); background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 55% at 50% 32%, #000 10%, transparent 75%); mask-image: radial-gradient(ellipse 60% 55% at 50% 32%, #000 10%, transparent 75%); opacity: .55; }
+@keyframes drift-a { to { transform: translate(14vw, 10vh) scale(1.15); } }
+@keyframes drift-b { to { transform: translate(-16vw, 8vh) scale(.9); } }
+@keyframes drift-c { to { transform: translate(-10vw, -14vh) scale(1.1); } }
+.front, .login-card { position: relative; z-index: 1; }
+
+/* glass surfaces on the front door */
+.askbox-in { background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: 0 18px 40px -18px var(--glow), inset 0 1px 0 var(--glass-line); }
+.askbox-in:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 22px 48px -18px var(--glow), inset 0 1px 0 var(--glass-line); }
+.front-chip, .front-tile { background: var(--glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 var(--glass-line); }
+.front-tile { border: 1px solid var(--border); }
+.front-tile:hover { background: var(--accent-soft); transform: translateY(-1px); }
+.front-tile, .front-chip { transition: transform .2s, background .2s, border-color .2s; }
+.ask-body { background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 14px 34px -20px var(--glow), inset 0 1px 0 var(--glass-line); }
+.convo-box { background: transparent; }
+.convo-box::before { content: ""; position: absolute; inset: -18px 0 0; background: linear-gradient(to bottom, transparent, var(--bg) 40%); z-index: -1; }
+.login-card { background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); box-shadow: 0 30px 70px -30px var(--glow), inset 0 1px 0 var(--glass-line); }
+.login-brand { display: flex; align-items: center; gap: 10px; }
+.login-brand b { font-size: 22px; letter-spacing: -.01em; }
+
+/* the greeting's name catches the same light as the mark */
+.front-name { background: linear-gradient(100deg, var(--accent) 0%, var(--aurora-2) 45%, var(--accent) 90%); background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: name-sheen 9s ease-in-out infinite; }
+@keyframes name-sheen { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+/* the mark: stones stack in, breathe, and a light sweeps across them */
+.front-mark { margin-bottom: -4px; cursor: default; }
+.cairn-mark { display: block; overflow: visible; }
+.cairn-mark .stone { transform-box: fill-box; transform-origin: center; }
+.cairn-mark .s1 { animation: stack-in .7s cubic-bezier(.2, .9, .3, 1.3) both, breathe 6s ease-in-out 1.2s infinite; }
+.cairn-mark .s2 { animation: stack-in .7s cubic-bezier(.2, .9, .3, 1.3) .18s both, breathe 6s ease-in-out 1.5s infinite; }
+.cairn-mark .s3 { animation: stack-in .7s cubic-bezier(.2, .9, .3, 1.3) .36s both, breathe 6s ease-in-out 1.8s infinite; }
+.cairn-mark .mark-shadow { fill: var(--glow); filter: blur(2px); transform-box: fill-box; transform-origin: center; animation: shadow-in .9s ease-out both; }
+.cairn-mark .mark-sheen { transform-box: view-box; animation: sweep 7s ease-in-out 1.4s infinite; }
+@keyframes stack-in { from { opacity: 0; transform: translateY(-14px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes breathe { 0%, 100% { translate: 0 0; } 50% { translate: 0 -1.2px; } }
+@keyframes shadow-in { from { opacity: 0; transform: scaleX(.4); } }
+@keyframes sweep { 0% { transform: translateX(0) skewX(-18deg); } 22%, 100% { transform: translateX(118px) skewX(-18deg); } }
+.cairn-mark .stone ellipse { transition: transform .35s cubic-bezier(.2, .9, .3, 1.4); }
+.front-mark:hover .s3 ellipse { transform: translateY(-4px); }
+.front-mark:hover .s2 ellipse { transform: translateY(-2px); }
+.front-mark .cairn-mark { filter: drop-shadow(0 10px 22px var(--glow)); }
+
+/* the small sidebar mark lifts its stones on hover */
+.brand svg ellipse { transition: transform .3s cubic-bezier(.2, .9, .3, 1.4); transform-box: fill-box; transform-origin: center; }
+.brand:hover svg ellipse:nth-child(2) { transform: translateY(-1px); }
+.brand:hover svg ellipse:nth-child(3) { transform: translateY(-2.5px); }
+
+@media (max-width: 780px) { .aurora { top: 0; left: 0; } .aurora span { filter: blur(60px); } }
+@media (prefers-reduced-motion: reduce) {
+  .aurora span, .front-name, .cairn-mark .stone, .cairn-mark .mark-sheen, .cairn-mark .mark-shadow { animation: none !important; }
+  .cairn-mark .mark-sheen { display: none; }
+  .front-tile:hover { transform: none; }
+}

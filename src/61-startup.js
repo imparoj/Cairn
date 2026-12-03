@@ -59,8 +59,8 @@
     let el = $('#login');
     if (!el) { el = document.createElement('div'); el.id = 'login'; document.body.appendChild(el); }
     el.className = 'login';
-    el.innerHTML = `<form class="login-card mform" data-form="login" autocomplete="on">
-      <div style="display:flex;align-items:center;gap:10px">${brandMark(34)}<b style="font-size:22px;letter-spacing:-.01em">Cairn</b></div>
+    el.innerHTML = `${aurora()}<form class="login-card mform" data-form="login" autocomplete="on">
+      <div class="login-brand">${cairnMark(56)}<b>Cairn</b></div>
       <div><h1 style="margin:6px 0 2px;font-size:22px">Sign in</h1><p class="muted" style="margin:0">Harbor Outfitters · data governance workspace</p></div>
       ${msg ? `<div class="notice small"><div class="grow">${esc(msg)}</div></div>` : ''}
       ${ssoLabel ? `<a class="btn primary sso-btn" href="/api/sso/start">Sign in with ${esc(ssoLabel)}</a><div class="or"><span>or use a Cairn password</span></div>` : ''}

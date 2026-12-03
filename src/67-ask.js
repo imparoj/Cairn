@@ -40,15 +40,16 @@
   }
   function vFront(q) {
     if (!ASK.items.length) {
-      return `<div class="front"><div class="front-hero">
-        <h1 class="front-greet">${greeting()}, ${firstName()}</h1>
+      return `${aurora()}<div class="front"><div class="front-hero">
+        <div class="front-mark">${cairnMark(88)}</div>
+        <h1 class="front-greet">${greeting()}, <span class="front-name">${firstName()}</span></h1>
         <p class="sub">What do you want to know about your data?</p>
         ${askBox(q, true)}
         <div class="front-chips">${frontSuggestions().map(([icn, label, question]) => `<button class="front-chip" data-act="ask-chip" data-q="${esc(question)}">${ic(icn)}<span>${esc(label)}</span></button>`).join('')}</div>
         <div class="front-strip">${attentionStrip()}</div>
         <a class="front-link" href="#/overview">See the workspace overview →</a></div></div>`;
     }
-    return `<div class="front convo"><div class="convo-head"><h1 class="convo-title">Ask Cairn</h1><span class="grow"></span><a class="btn sm ghost" href="#/overview">Overview</a><button class="btn sm" data-act="ask-new">New conversation</button></div>
+    return `${aurora()}<div class="front convo"><div class="convo-head"><h1 class="convo-title">Ask Cairn</h1><span class="grow"></span><a class="btn sm ghost" href="#/overview">Overview</a><button class="btn sm" data-act="ask-new">New conversation</button></div>
       <div id="askOut">${ASK.items.map(askCard).join('')}</div>
       <div class="convo-box">${askBox(q, false)}</div></div>`;
   }

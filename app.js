@@ -559,6 +559,29 @@
   }
   const activeAnnouncements = (assetId) => db.announcements.filter((n) => (!assetId || n.assetId === assetId) && n.start <= today() && n.end >= today());
 
+  /* ---------------- brand: the animated Cairn mark and the ambient background ---------------- */
+  // Three stones that stack in on arrival, breathe slightly, and catch a passing light.
+  // Pure SVG + CSS (see styles.css "v9"); all motion stops under prefers-reduced-motion.
+  let markSeq = 0;
+  function cairnMark(size) {
+    const n = ++markSeq, id = (k) => `cm${n}${k}`;
+    return `<svg class="cairn-mark" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true">
+      <defs>
+        <linearGradient id="${id('a')}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b5f5b"/><stop offset=".55" stop-color="#1e9a92"/><stop offset="1" stop-color="#4f63c9"/></linearGradient>
+        <linearGradient id="${id('b')}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17867f"/><stop offset=".6" stop-color="#36b9b0"/><stop offset="1" stop-color="#6b7fe3"/></linearGradient>
+        <linearGradient id="${id('c')}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5cc9c1"/><stop offset=".6" stop-color="#a6e6e0"/><stop offset="1" stop-color="#b9c2ff"/></linearGradient>
+        <linearGradient id="${id('s')}" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        <clipPath id="${id('k')}"><ellipse cx="32" cy="51" rx="24" ry="8"/><ellipse cx="32" cy="34.5" rx="16.5" ry="7"/><ellipse cx="32" cy="20" rx="10" ry="6"/></clipPath>
+      </defs>
+      <ellipse class="mark-shadow" cx="32" cy="58" rx="20" ry="3"/>
+      <g class="stone s1"><ellipse cx="32" cy="51" rx="24" ry="8" fill="url(#${id('a')})"/></g>
+      <g class="stone s2"><ellipse cx="32" cy="34.5" rx="16.5" ry="7" fill="url(#${id('b')})"/></g>
+      <g class="stone s3"><ellipse cx="32" cy="20" rx="10" ry="6" fill="url(#${id('c')})"/></g>
+      <g clip-path="url(#${id('k')})"><rect class="mark-sheen" x="-34" y="0" width="22" height="64" fill="url(#${id('s')})"/></g>
+    </svg>`;
+  }
+  const aurora = () => '<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>';
+
   /* ---------------- shell ---------------- */
   const NAV = [
     ['home', 'Ask', 'ask'], ['overview', 'Overview', 'overview'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
@@ -1440,8 +1463,8 @@
     let el = $('#login');
     if (!el) { el = document.createElement('div'); el.id = 'login'; document.body.appendChild(el); }
     el.className = 'login';
-    el.innerHTML = `<form class="login-card mform" data-form="login" autocomplete="on">
-      <div style="display:flex;align-items:center;gap:10px">${brandMark(34)}<b style="font-size:22px;letter-spacing:-.01em">Cairn</b></div>
+    el.innerHTML = `${aurora()}<form class="login-card mform" data-form="login" autocomplete="on">
+      <div class="login-brand">${cairnMark(56)}<b>Cairn</b></div>
       <div><h1 style="margin:6px 0 2px;font-size:22px">Sign in</h1><p class="muted" style="margin:0">Harbor Outfitters · data governance workspace</p></div>
       ${msg ? `<div class="notice small"><div class="grow">${esc(msg)}</div></div>` : ''}
       ${ssoLabel ? `<a class="btn primary sso-btn" href="/api/sso/start">Sign in with ${esc(ssoLabel)}</a><div class="or"><span>or use a Cairn password</span></div>` : ''}
@@ -1744,15 +1767,16 @@
   }
   function vFront(q) {
     if (!ASK.items.length) {
-      return `<div class="front"><div class="front-hero">
-        <h1 class="front-greet">${greeting()}, ${firstName()}</h1>
+      return `${aurora()}<div class="front"><div class="front-hero">
+        <div class="front-mark">${cairnMark(88)}</div>
+        <h1 class="front-greet">${greeting()}, <span class="front-name">${firstName()}</span></h1>
         <p class="sub">What do you want to know about your data?</p>
         ${askBox(q, true)}
         <div class="front-chips">${frontSuggestions().map(([icn, label, question]) => `<button class="front-chip" data-act="ask-chip" data-q="${esc(question)}">${ic(icn)}<span>${esc(label)}</span></button>`).join('')}</div>
         <div class="front-strip">${attentionStrip()}</div>
         <a class="front-link" href="#/overview">See the workspace overview →</a></div></div>`;
     }
-    return `<div class="front convo"><div class="convo-head"><h1 class="convo-title">Ask Cairn</h1><span class="grow"></span><a class="btn sm ghost" href="#/overview">Overview</a><button class="btn sm" data-act="ask-new">New conversation</button></div>
+    return `${aurora()}<div class="front convo"><div class="convo-head"><h1 class="convo-title">Ask Cairn</h1><span class="grow"></span><a class="btn sm ghost" href="#/overview">Overview</a><button class="btn sm" data-act="ask-new">New conversation</button></div>
       <div id="askOut">${ASK.items.map(askCard).join('')}</div>
       <div class="convo-box">${askBox(q, false)}</div></div>`;
   }
