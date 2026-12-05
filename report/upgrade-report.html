@@ -68,7 +68,7 @@
   <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
   <h1>From browser demo to a working governance platform</h1>
   <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
-  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip">Dec 2, 2026</span></div>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip"><i></i>Loop 7 · email and Slack alerts published</span><span class="chip">Dec 2, 2026</span></div>
 </div></header>
 
 <div class="wrap"><main>
@@ -146,7 +146,7 @@
 
 <section>
   <p class="kicker">Revision loops</p>
-  <h2>Build, review, fix, publish — six times</h2>
+  <h2>Build, review, fix, publish — seven times</h2>
   <div class="loop">
     <h3>Loop 1 <span class="pill ok">Published</span></h3>
     <p style="margin:0;color:var(--muted)">Built all six capabilities and the demo sources, then tested them through the API and in the browser:</p>
@@ -290,6 +290,29 @@
       </tbody>
     </table></div>
     <p style="margin:0;color:var(--muted)">81 automated tests pass, plus 3 live-PostgreSQL tests when switched on.</p>
+  </div>
+  <div class="loop" id="loop7" style="margin-top:24px">
+    <h3>Loop 7 · Email and Slack alerts <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">Built by one agent, reviewed by a second, fixed, then re-verified in the browser.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Capability</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><b>Personal email</b></td><td>Each person picks which alerts reach their inbox (approvals, incidents, assignments, mentions, overdue reminders, outcomes and more), and gets them immediately, as a daily summary, or not at all.</td></tr>
+        <tr><td><b>Slack channels</b></td><td>Admins paste a Slack webhook link. Each channel picks its events and a minimum incident severity.</td></tr>
+        <tr><td><b>Overdue reminders</b></td><td>A step or incident past its due date reminds the assignee once.</td></tr>
+        <tr><td><b>Reliable delivery</b></td><td>A background outbox with retries, a delivery log, and test buttons. Preview mode saves emails for reading in Settings when no mail server is set.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Found in review</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><b>Abuse:</b> any signed-in person could make Cairn email anyone any text, or post fake Slack messages</td><td>Emails name who triggered them, with a limit of 30 an hour per person. Slack outcomes require an Editor or above, and asset names come from the server. Viewer incidents count as Medium at most.</td></tr>
+        <tr><td>A delivered message could be sent twice</td><td>Messages are claimed before sending, and success is recorded separately</td></tr>
+        <tr><td>A slow mail server could stall scans and backups, and test sends could flood</td><td>Sending is background-only, test sends are rate-limited, and mail connections are reused</td></tr>
+        <tr><td>First start would remind every old overdue task at once</td><td>Only tasks that became overdue in the last 48 hours are reminded</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">130 automated tests pass, 49 of them for alerts. A real mail server and a real Slack workspace weren't available here; both were tested against stand-ins.</p>
   </div>
 </section>
 

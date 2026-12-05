@@ -11,6 +11,7 @@ import os
 import secrets
 import sqlite3
 import threading
+import traceback
 from contextlib import contextmanager
 import time
 from datetime import datetime, timedelta, timezone
@@ -52,6 +53,8 @@ class Store:
     def __init__(self, path):
         self.path = path
         self.lock = threading.RLock()
+        self.on_write = []  # listeners fn(changes, actor, new_ids_by_coll), called after a write commits
+        self._deferred = threading.local()
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with self.db() as c:
             cols = [r[1] for r in c.execute('PRAGMA table_info(search)')]
@@ -155,13 +158,57 @@ class Store:
             r = c.execute('SELECT data FROM items WHERE coll=? AND id=? AND deleted=0', (coll, item_id)).fetchone()
             return json.loads(r['data']) if r else None
 
-    def write(self, changes, actor, c=None):
-        """Apply {coll: {'upsert': [items], 'delete': [ids]}} atomically. Returns the new revision."""
+    def _new_ids(self, c, changes):
+        """Ids in this batch that have never existed (not even as a deleted row)."""
+        out = {}
+        for coll, ch in changes.items():
+            ids = [str(i['id']) for i in ch.get('upsert', [])]
+            if coll in COLLECTIONS and ids:
+                have = set()
+                for k in range(0, len(ids), 500):
+                    part = ids[k:k + 500]
+                    have |= {r[0] for r in c.execute(f'SELECT id FROM items WHERE coll=? AND id IN ({",".join("?" * len(part))})', (coll, *part))}
+                out[coll] = {i for i in ids if i not in have}
+        return out
+
+    def _fire(self, changes, actor, new):
+        for fn in list(self.on_write):
+            try:
+                fn(changes, actor, new)
+            except Exception:
+                traceback.print_exc()
+
+    @contextmanager
+    def client_write(self):
+        """Mark writes made in this block as coming from a person's browser or API client (content not made by the server)."""
+        prev = getattr(self._deferred, 'client', False)
+        self._deferred.client = True
+        try:
+            yield
+        finally:
+            self._deferred.client = prev
+
+    def is_client_write(self):
+        return bool(getattr(self._deferred, 'client', False))
+
+    def flush_hooks(self):
+        """Run listeners for writes made on a caller-owned connection, once that caller has committed."""
+        pending, self._deferred.items = getattr(self._deferred, 'items', []), []
+        for changes, actor, new in pending:
+            self._fire(changes, actor, new)
+
+    def write(self, changes, actor, c=None, hook=True):
+        """Apply {coll: {'upsert': [items], 'delete': [ids]}} atomically. Returns the new revision.
+        Listeners in self.on_write hear about the batch after it commits (for a caller-owned
+        connection: when the caller calls flush_hooks()). hook=False skips them (bulk loads)."""
         own = c is None
+        new = fire = None
         with self.lock:
             if own:
                 c = self.raw()
             try:
+                if hook and self.on_write:
+                    new = self._new_ids(c, changes)
                 rev = self.rev(c) + 1
                 seq = int(self.meta(c, 'seq', 0))
                 ts = now()
@@ -193,10 +240,17 @@ class Store:
                 self.set_meta(c, 'seq', seq)
                 if own:
                     c.commit()
-                return rev
+                if new is not None:
+                    if own:
+                        fire = (changes, actor, new)  # listeners run once the lock is released
+                    else:
+                        self._deferred.items = getattr(self._deferred, 'items', []) + [(changes, actor, new)]
             finally:
-                if own:
+                if own and c is not None:
                     c.close()
+        if fire:
+            self._fire(*fire)
+        return rev
 
     def _cap(self, c, coll, rev, actor, ts):
         cap = CAPS[coll]
@@ -219,7 +273,7 @@ class Store:
                     val = [dict(s, id=s.get('id') or s['date']) for s in val]
                 changes[coll] = {'upsert': [x for x in val if isinstance(x, dict) and x.get('id') is not None]}
             self.set_meta(c, 'schema', doc.get('version', 3))
-            rev = self.write(changes, actor, c)
+            rev = self.write(changes, actor, c, hook=False)
             c.commit()
             return rev
 

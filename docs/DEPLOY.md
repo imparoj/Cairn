@@ -190,6 +190,39 @@ What a scan does:
 CAIRN_TEST_PG=host:port:database:user python3 -m unittest discover -s tests -t tests
 ```
 
+## Alerts (email and Slack)
+
+Cairn tells people when something needs them, by email and in Slack. Nothing is sent from the request that caused it: messages are queued and a background sender delivers them within seconds, retrying a failed message after 1, 5, 15 and 60 minutes before it gives up.
+
+**Email**
+
+- Each person chooses what they get in **Settings → Your preferences → Email alerts**: immediately, a daily summary, or nothing, and which kinds of events count. Approvals, incidents, assignments, mentions, overdue reminders and outcomes of their own requests are on by default.
+- Only people with an active sign-in and an email address can receive email.
+- Set these variables to send through your mail server, then restart Cairn:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `CAIRN_SMTP_HOST` | none | Your mail server. Leave it unset for preview mode (below) |
+| `CAIRN_SMTP_PORT` | `587` | Use `465` with `ssl`, `25` with `none` |
+| `CAIRN_SMTP_SECURITY` | `starttls` | `starttls`, `ssl` or `none` |
+| `CAIRN_SMTP_USER`, `CAIRN_SMTP_PASSWORD` | none | The login, if your server needs one |
+| `CAIRN_MAIL_FROM` | `Cairn <cairn@localhost>` | The sender address people see |
+| `CAIRN_DIGEST_HOUR` | `8` | The hour (UTC, 0 to 23) the daily summary goes out |
+| `CAIRN_ALERT_RATE_PER_HOUR` | `30` | Most alert emails one person's browser actions can cause in an hour |
+| `CAIRN_PUBLIC_URL` | `http://localhost:<port>` | Used for the links in every message |
+
+- **Gmail and Microsoft 365.** Most providers want an app password rather than the account's normal password. Create one in the account's security settings, use the account's address as `CAIRN_SMTP_USER` and the app password as `CAIRN_SMTP_PASSWORD`. Typical servers are `smtp.gmail.com` and `smtp.office365.com`, both on port `587` with `starttls`. Some organisations turn app passwords off; ask your mail admin for an SMTP relay or a service account instead.
+- **Preview mode.** With no `CAIRN_SMTP_HOST`, Cairn writes each email as an `.eml` file in `data/mail-outbox/` and marks it sent. Nothing leaves the machine. Admins can read these in **Settings → Slack alerts → Recent deliveries**. This is how the demo works.
+- **Check it works.** **Send test email** in your preferences sends one message to your own address.
+
+**Slack**
+
+1. In Slack, go to **Apps → Incoming Webhooks → Add to a channel**, pick the channel and copy the webhook URL. It starts with `https://hooks.slack.com/`.
+2. In Cairn, open **Settings → Slack alerts → + Add Slack channel**, paste the URL, name the channel and choose what it hears about: incidents, review requests, approvals and certifications, schema changes, announcements. For incidents you can set a minimum severity.
+3. Use **Send test** to check the channel.
+
+Only admins can add or remove channels. Cairn accepts `https://hooks.slack.com/` URLs only, never shows a saved URL again (it is masked), and keeps it out of the audit log and error messages. The audit log records `alert.sent`, `alert.failed` (the first failure and the final one) and channel changes.
+
 ## 8. Upgrading
 
 ```bash
@@ -219,6 +252,9 @@ Workspaces from older versions upgrade themselves on start, and nothing is delet
 | `CAIRN_BACKUP_HOURS` / `_KEEP` / `_DIR` | `24` / `14` / `data/backups` | Automatic backups |
 | `CAIRN_PUBLIC_URL` | none | The address people use; needed for SSO |
 | `CAIRN_OIDC_*` | none | Single sign-on (see section 5) |
+| `CAIRN_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USER`, `_PASSWORD` | none, `587`, `starttls` | Send alert email through your mail server (see Alerts). Unset means preview mode |
+| `CAIRN_MAIL_FROM` | `Cairn <cairn@localhost>` | The sender of alert email |
+| `CAIRN_DIGEST_HOUR` | `8` | The hour (UTC) the daily summary email goes out |
 | `CAIRN_DEMO_PASSWORD` | `harbor-demo` | Password for the demo sign-ins, set before the first start |
 | `ANTHROPIC_API_KEY` | none | Lets Claude write Ask Cairn's answers |
 | `HOST`, `PORT` | `127.0.0.1`, `8765` | The same as `--host` / `--port` |

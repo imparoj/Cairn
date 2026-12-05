@@ -29,11 +29,11 @@
       const pool = (a.reviewers && a.reviewers.length ? a.reviewers : [a.owner]).filter(Boolean);
       const approver = pool.find((u) => u !== db.currentUser) || pool[0] || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
       db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `Approve “${a.name}”`, assetId: a.id, assignee: approver, status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Review the ${a.type.toLowerCase()} and approve it for enterprise use.` });
-      notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id);
+      notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id, 'approval');
     }
     if (op === 'approve' || op === 'reject') {
       closeApprovals(a.id, op === 'approve' ? 'Approved' : 'Rejected');
-      notify([pending && pending.createdBy, a.owner, ...a.followers], `“${a.name}” was ${op === 'approve' ? 'approved' : 'rejected'} by ${me().name}`, '#/asset/' + a.id);
+      notify([pending && pending.createdBy, a.owner, ...a.followers], `“${a.name}” was ${op === 'approve' ? 'approved' : 'rejected'} by ${me().name}`, '#/asset/' + a.id, 'outcome');
     }
     log(a, verb);
     save(); toast(`${a.name}: ${next}`); render();
@@ -56,7 +56,7 @@
           const sev = a.tier === 1 ? 'Critical' : a.tier === 2 ? 'High' : 'Medium';
           db.tasks.unshift({ id: uid('tk'), type: 'Issue', title: `Rule failing: ${r.name}`, ruleId: r.id, assetId: a.id, assignee: a.steward || a.owner || db.currentUser, severity: sev, stage: 'New', status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Latest result ${lastRes(r).toFixed(2)}% is below the ${r.threshold}% threshold.` });
           log(a, 'opened an incident on', `rule “${r.name}” started failing`);
-          notify([a.steward || a.owner, ...a.followers], `${sev} incident: “${r.name}” is failing on ${a.name}`, '#/quality?tab=incidents');
+          notify([a.steward || a.owner, ...a.followers], `${sev} incident: “${r.name}” is failing on ${a.name}`, '#/quality?tab=incidents', 'incident');
         }
       }
     });

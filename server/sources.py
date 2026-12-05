@@ -725,13 +725,13 @@ def scan(store, conn, base_dir, actor):
                           'note': f'{detail}. Detected by the {conn["name"]} scan.'})
         for u in {who, *(a.get('followers') or [])}:
             if u and u != actor:
-                notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents', 'text': f'{sev} anomaly on {a["name"]}: {detail}'})
+                notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'kind': 'incident', 'href': '#/quality?tab=incidents', 'text': f'{sev} anomaly on {a["name"]}: {detail}'})
         activity.append({'id': new_id('ev'), 'at': stamp, 'user': actor, 'assetId': a['id'], 'assetName': a['name'], 'verb': 'detected an anomaly on', 'detail': detail})
     for (aid, kind), t in open_anom.items():
         if aid in seen_kinds and kind not in seen_kinds[aid] and not t.get('recoveredAt'):
             upd_tasks.append(dict(t, recoveredAt=stamp, note=(t.get('note') or '') + f' Back to normal at the {stamp[:10]} scan.'))
             if t.get('assignee') and t['assignee'] != actor:
-                notifs.append({'id': new_id('nt'), 'user': t['assignee'], 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents',
+                notifs.append({'id': new_id('nt'), 'user': t['assignee'], 'at': stamp, 'read': False, 'kind': 'incident', 'href': '#/quality?tab=incidents',
                                'text': f'{assets[aid]["name"] if aid in assets else "An asset"} is back to normal. You can resolve the anomaly incident.'})
 
     # schema drift notifications
@@ -745,7 +745,7 @@ def scan(store, conn, base_dir, actor):
             parent = by_name.get(name.rsplit('.', 1)[0].lower()) if a and a['type'] == 'Column' else a
             who = {x for x in [(parent or {}).get('owner'), (parent or {}).get('steward'), *((parent or {}).get('followers') or [])] if x}
             for u in who:
-                notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'href': f'#/asset/{(parent or a)["id"]}',
+                notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'kind': 'schema', 'href': f'#/asset/{(parent or a)["id"]}',
                                'text': f'Schema change in {conn["name"]}: {name} is no longer in the source'})
         activity.append({'id': new_id('ev'), 'at': stamp, 'user': actor, 'assetId': dba['id'], 'assetName': dba['name'],
                          'verb': 'detected a schema change in', 'detail': f'{len(dropped)} object(s) missing from the source'})
@@ -951,7 +951,7 @@ def run_quality(store, base_dir, actor, rule_ids=None):
                         t2 = dict(t, recoveredAt=stamp, note=(t.get('note') or '') + f' Passing again since {stamp[:10]} ({res["pass"]:.2f}%).')
                         rec_tasks.append(t2)
                         if t.get('assignee') and t['assignee'] != actor:
-                            notifs.append({'id': new_id('nt'), 'user': t['assignee'], 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents',
+                            notifs.append({'id': new_id('nt'), 'user': t['assignee'], 'at': stamp, 'read': False, 'kind': 'incident', 'href': '#/quality?tab=incidents',
                                            'text': f'“{r["name"]}” is passing again on {a["name"]}. You can resolve the incident.'})
             if was_passing and not passing and r['id'] not in open_by_rule and a:
                 sev = 'Critical' if a.get('tier') == 1 else 'High' if a.get('tier') == 2 else 'Medium'
@@ -962,7 +962,7 @@ def run_quality(store, base_dir, actor, rule_ids=None):
                 open_by_rule.add(r['id'])
                 for u in {who, *(a.get('followers') or [])}:
                     if u and u != actor:
-                        notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'href': '#/quality?tab=incidents',
+                        notifs.append({'id': new_id('nt'), 'user': u, 'at': stamp, 'read': False, 'kind': 'incident', 'href': '#/quality?tab=incidents',
                                        'text': f'{sev} incident: “{r["name"]}” is failing on {a["name"]}'})
                 activity.append({'id': new_id('ev'), 'at': stamp, 'user': actor, 'assetId': a['id'], 'assetName': a['name'],
                                  'verb': 'opened an incident on', 'detail': f'rule “{r["name"]}” started failing'})

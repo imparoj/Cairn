@@ -109,7 +109,8 @@ def handle(store, check_changes, sources, root, acct, verb, parts, q, data):
              'version': 0.1, 'comments': [], 'createdAt': ts, 'updatedAt': ts}
         changes = {'assets': {'upsert': [a]}, 'activity': {'upsert': [{'id': new_id('ev'), 'at': ts, 'user': me, 'assetId': a['id'], 'assetName': a['name'], 'verb': 'created', 'detail': 'via the API'}]}}
         check_changes(acct, changes, {'assets': {}})
-        store.write(changes, me)
+        with store.client_write():
+            store.write(changes, me)
         return 201, {'asset': a}
 
     a = assets.get(parts[1]) if len(parts) > 1 else None

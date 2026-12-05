@@ -422,8 +422,8 @@
   }
 
   /* notifications & permissions */
-  function notify(users, text, href) {
-    [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false }));
+  function notify(users, text, href, kind) {
+    [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false, kind: kind || 'activity' }));
     if (db.notifications.length > 300) db.notifications.length = 300;
   }
   /* columns whose values look like personal data but that aren't classified yet */
@@ -1415,7 +1415,7 @@
 
   /* ---- start-up ---- */
   async function boot() {
-    Object.assign(FORMS, SERVER_FORMS, MODEL_FORMS);
+    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS);
     let me = null;
     try {
       const r = await fetch('/api/me', { credentials: 'same-origin' });
@@ -1512,6 +1512,7 @@
     'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward', 'src-badload': 'steward', 'classify-all': 'steward',
     'model-type': 'admin', 'model-rel': 'admin', 'model-wf': 'admin', 'model-type-del': 'admin', 'model-rel-del': 'admin', 'model-wf-del': 'admin', 'model-wf-toggle': 'admin', 'request-cert': 'editor',
     'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
+    'slack-add': 'admin', 'slack-edit': 'admin', 'slack-test': 'admin', 'slack-del': 'admin', 'slack-active': 'admin', 'mail-preview': 'admin',
   };
   function allowed(el) {
     if (!API.on) return true;
@@ -1642,7 +1643,7 @@
   function settingsExtras() {
     return `${can('admin') && API.me.demoPasswordAccounts ? `<div class="notice" style="margin-top:16px"><div class="grow"><b>${API.me.demoPasswordAccounts} sign-in${API.me.demoPasswordAccounts === 1 ? '' : 's'} still use the published demo password.</b> Reset ${API.me.demoPasswordAccounts === 1 ? 'it' : 'them'} below, or disable the demo accounts, before anyone else uses Cairn.</div></div>` : ''}<section class="card" style="margin-top:16px"><div class="card-h"><h2>Sign-ins & roles</h2><button class="btn sm" data-act="add-account">+ Add sign-in</button></div><div id="acctList"><div class="empty">Loading…</div></div>
         <h4 style="margin-top:16px">What each role can do</h4>${Object.entries(ROLE_HELP).map(([k, v]) => `<div class="row"><span class="pill ${k === 'admin' ? 'info' : k === 'viewer' ? 'grey' : 'ok'}" style="min-width:64px;justify-content:center">${k[0].toUpperCase() + k.slice(1)}</span><span class="small muted grow">${esc(v)}</span></div>`).join('')}</section>
-      <div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
+      ${can('admin') ? slackCardHtml() : ''}<div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
         <p class="faint small" style="margin-top:-4px">Tokens let scripts and other tools use the Cairn API as you, with your role. See <code>docs/API.md</code> in the Cairn folder.</p><div id="tokenList"><div class="empty">Loading…</div></div></section>
       <section class="card"><div class="card-h"><h2>Backups</h2><button class="btn sm" data-act="backup-now">Back up now</button></div><div id="backupList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can see backups.')}</div></section>
       <section class="card"><div class="card-h"><h2>Audit log</h2><span class="faint small">Sign-ins, changes, scans and checks</span></div><div id="auditList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can view the audit log.')}</div></section></div>`;
@@ -1664,6 +1665,7 @@
     api('GET', '/api/backups').then((r) => { const el = $('#backupList'); if (el) el.innerHTML = backupsHtml(r); }).catch((e) => toast(e.message));
   }
   function loadSettingsExtras() {
+    loadAlertPrefs();
     loadTokens();
     if (!can('admin')) {
       const el = $('#acctList');
@@ -1671,6 +1673,7 @@
       return;
     }
     loadBackups();
+    loadAlertAdmin();
     Promise.all([api('GET', '/api/accounts'), api('GET', '/api/audit?limit=60')]).then(([ac, au]) => {
       ACC.list = ac.accounts;
       const el = $('#acctList');
@@ -1748,6 +1751,104 @@
     }).join('');
     return { svg: `<svg width="${W}" height="${H + PD}" viewBox="0 0 ${W} ${H + PD}" role="img" aria-label="Column lineage graph">${edgeSvg}${boxes}</svg>`, tables: pos.size, edges: edges.length, traceUp: tUp, traceDown: tDown };
   }
+
+  /* ---- email and Slack alerts (server only) ---- */
+  const ALERT = { status: null, dests: [], deliveries: [] };
+  const ALERT_KINDS = [
+    ['approval', 'Approvals waiting for me'], ['incident', 'Incidents on things I own or steward'], ['assignment', 'Tasks assigned to me'],
+    ['mention', 'Mentions'], ['overdue', 'Overdue reminders'], ['outcome', 'Outcomes of my requests'],
+    ['comment', 'Comments on things I follow'], ['announcement', 'Announcements on things I follow'], ['schema', 'Schema changes'], ['activity', 'Other activity'],
+  ];
+  const ALERT_EVENTS = [['incident', 'Incidents'], ['approval', 'Review requests'], ['outcome', 'Approvals, rejections and certifications'], ['schema', 'Schema changes'], ['announcement', 'Announcements']];
+  const ALERT_EVENT_LABEL = Object.fromEntries(ALERT_EVENTS);
+  const PREVIEW_NOTE = 'Email is in preview mode: messages are saved, not sent. Set CAIRN_SMTP_HOST to send real email (see docs/DEPLOY.md).';
+
+  const alertPrefsHtml = (p) => `<h4 style="margin:18px 0 4px">Email alerts</h4>
+    <p class="faint small" style="margin:0 0 8px">Cairn emails ${esc(API.me.email)}${ALERT.status && ALERT.status.email.mode === 'file' ? '. Email is in preview mode, so messages are saved but not sent' : ''}.</p>
+    <div class="row"><div class="grow"><b>Send me</b><div class="faint small">A daily summary arrives at ${String(ALERT.status ? ALERT.status.digestHourUtc : 8).padStart(2, '0')}:00 UTC.</div></div>
+      <select class="inp sm" data-act-change="alert-prefs" name="mode">${opts([['immediate', 'Alerts immediately'], ['digest', 'A daily summary'], ['off', 'No email']], p.mode)}</select></div>
+    <div class="alert-kinds${p.mode === 'off' ? ' off' : ''}">${ALERT_KINDS.map(([k, l]) => `<label class="chk"><input type="checkbox" data-act-change="alert-prefs" data-kind="${k}" ${p.kinds[k] ? 'checked' : ''} ${p.mode === 'off' ? 'disabled' : ''}> ${esc(l)}</label>`).join('')}</div>
+    <div class="actions" style="margin-top:10px"><button class="btn sm" data-act="alert-test-email">Send test email</button></div>`;
+  function loadAlertPrefs() {
+    const el = $('#alertPrefs'); if (!el) return;
+    Promise.all([api('GET', '/api/alerts/prefs'), api('GET', '/api/alerts/status')]).then(([r, st]) => {
+      ALERT.status = st;
+      const box = $('#alertPrefs'); if (box) box.innerHTML = alertPrefsHtml(r.prefs);
+    }).catch((e) => { el.innerHTML = empty(e.message); });
+  }
+
+  const slackCardHtml = () => `<section class="card" style="margin-top:16px"><div class="card-h"><h2>Slack alerts</h2><button class="btn sm" data-act="slack-add">+ Add Slack channel</button></div>
+      <p class="faint small" style="margin-top:-4px">Post incidents, review requests and other events to a Slack channel. Each channel picks what it hears about.</p>
+      <div id="slackList"><div class="empty">Loading…</div></div>
+      <h4 style="margin-top:16px">Recent deliveries</h4><div id="alertNotice"></div><div id="deliveryList"><div class="empty">Loading…</div></div></section>`;
+  const slackRowHtml = (d) => `<div class="row${d.active ? '' : ' off'}"><div class="grow" style="min-width:0"><b>${esc(d.name)}</b>
+      <div class="faint small ellipsis"><code>${esc(d.url)}</code>${d.last ? ` · last message ${d.last.status === 'sent' ? 'sent' : d.last.status === 'failed' ? 'failed' : 'queued'} ${ago(d.last.at)}` : ''}</div>
+      <div class="chips" style="margin-top:4px">${d.events.map((e) => `<span class="chip">${esc(ALERT_EVENT_LABEL[e] || e)}</span>`).join('')}${d.events.includes('incident') && d.min_severity !== 'Low' ? `<span class="chip">${esc(d.min_severity)} and above</span>` : ''}</div></div>
+      <label class="chk small"><input type="checkbox" data-act-change="slack-active" data-id="${d.id}" ${d.active ? 'checked' : ''}> On</label>
+      <button class="btn sm ghost" data-act="slack-test" data-id="${d.id}">Send test</button><button class="btn sm ghost" data-act="slack-edit" data-id="${d.id}">Edit</button><button class="btn sm ghost danger" data-act="slack-del" data-id="${d.id}">Remove</button></div>`;
+  function deliveriesHtml(list) {
+    return list.map((x) => {
+      const cls = x.status === 'sent' ? 'ok' : x.status === 'failed' ? 'bad' : 'grey', label = x.status === 'pending' ? (x.attempts ? 'Retrying' : 'Queued') : x.status === 'sent' ? 'Sent' : 'Failed';
+      const subj = x.preview ? `<button class="linkish" data-act="mail-preview" data-id="${x.id}">${esc(x.subject)}</button>` : esc(x.subject);
+      return `<div class="row"><span class="chip delivery-ch">${x.channel === 'slack' ? 'Slack' : 'Email'}</span><div class="grow" style="min-width:0"><div class="ellipsis">${subj}</div>
+        <div class="faint small ellipsis">${esc(x.target || '')} · ${ago(x.sent_at || x.created_at)}${x.last_error ? ` · <span class="bad">${esc(x.last_error)}</span>` : ''}</div></div>${pill(label, cls)}</div>`;
+    }).join('') || empty('Nothing sent yet.');
+  }
+  function loadAlertAdmin() {
+    if (!can('admin')) return;
+    Promise.all([api('GET', '/api/alerts/destinations'), api('GET', '/api/alerts/deliveries?limit=30'), api('GET', '/api/alerts/status')]).then(([d, dl, st]) => {
+      ALERT.dests = d.destinations; ALERT.status = st;
+      const sl = $('#slackList'); if (sl) sl.innerHTML = d.destinations.map(slackRowHtml).join('') || empty('No Slack channels yet.');
+      const dv = $('#deliveryList'); if (dv) dv.innerHTML = deliveriesHtml(dl.deliveries);
+      const nt = $('#alertNotice'); if (nt) nt.innerHTML = st.email.mode === 'file' ? `<div class="notice small"><div class="grow">${esc(PREVIEW_NOTE)} Click an email below to read it.</div></div>` : '';
+      const sec = $('#slackList'); if (sec) applyGates(sec);
+    }).catch((e) => toast(e.message));
+  }
+  function slackForm(d) {
+    const ev = d ? d.events : ['incident', 'approval'];
+    openModal(`<form data-form="slack" ${d ? `data-id="${d.id}"` : ''} class="mform"><h2>${d ? 'Edit Slack channel' : 'Add Slack channel'}</h2>
+      <label>Name<input name="name" required maxlength="80" value="${esc(d ? d.name : '')}" placeholder="e.g. #data-incidents"></label>
+      <label>Webhook URL<input name="url" type="text" autocomplete="off" ${d ? '' : 'required'} placeholder="${d ? esc(d.url) + ' (leave blank to keep)' : 'https://hooks.slack.com/services/…'}"><span class="faint small">In Slack: Apps → Incoming Webhooks → Add to a channel, then paste the URL here.</span></label>
+      <fieldset class="mchoice"><legend>Send to this channel</legend>${ALERT_EVENTS.map(([k, l]) => `<label class="chk"><input type="checkbox" name="events" value="${k}" ${ev.includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset>
+      <label>Minimum severity for incidents<select name="min_severity">${opts([['Low', 'Low and above'], ['Medium', 'Medium and above'], ['High', 'High and above'], ['Critical', 'Critical only']], d ? d.min_severity : 'Low')}</select></label>
+      ${mActions(d ? 'Save channel' : 'Add Slack channel')}</form>`);
+  }
+  function showResult(r, okText) {
+    toast(r.ok ? okText : `Couldn’t send: ${r.error || 'unknown error'}`);
+    loadAlertAdmin();
+  }
+  const ALERT_ACTIONS = {
+    'slack-add': () => slackForm(null),
+    'slack-edit': (el) => slackForm(ALERT.dests.find((d) => d.id === el.dataset.id)),
+    'slack-test': (el) => { toast('Sending a test message…'); api('POST', '/api/alerts/test', { channel: 'slack', id: el.dataset.id }).then((r) => showResult(r, 'Test message sent to Slack')).catch((e) => toast(e.message)); },
+    'slack-del': (el) => {
+      const d = ALERT.dests.find((x) => x.id === el.dataset.id);
+      if (!confirm(`Remove the Slack channel “${d.name}”? Cairn stops posting to it.`)) return;
+      api('DELETE', '/api/alerts/destinations/' + d.id, {}).then(() => { toast('Slack channel removed'); loadAlertAdmin(); }).catch((e) => toast(e.message));
+    },
+    'alert-test-email': () => { toast('Sending a test email…'); api('POST', '/api/alerts/test', { channel: 'email' }).then((r) => showResult(r, r.mode === 'file' ? 'Test email saved in preview mode' : `Test email sent to ${API.me.email}`)).catch((e) => toast(e.message)); },
+    'mail-preview': (el) => api('GET', '/api/alerts/mail/' + el.dataset.id).then((m) => openModal(`<div class="mform"><h2>${esc(m.subject)}</h2>
+      <dl class="kv" style="grid-template-columns:60px 1fr;margin:0"><dt>To</dt><dd>${esc(m.to)}</dd><dt>From</dt><dd>${esc(m.from)}</dd></dl><pre class="mail-pre">${esc(m.text)}</pre>
+      <div class="m-actions"><button type="button" class="btn primary" data-act="close-modal">Close</button></div></div>`)).catch((e) => toast(e.message)),
+  };
+  const ALERT_CHANGE_ACTIONS = {
+    'alert-prefs': (t) => {
+      const box = $('#alertPrefs'), kinds = {};
+      box.querySelectorAll('input[data-kind]').forEach((i) => { kinds[i.dataset.kind] = i.checked; });
+      api('POST', '/api/alerts/prefs', { mode: box.querySelector('select[name=mode]').value, kinds }).then((r) => { toast('Alert settings saved'); box.innerHTML = alertPrefsHtml(r.prefs); }).catch((e) => { toast(e.message); loadAlertPrefs(); });
+    },
+    'slack-active': (t) => {
+      const d = ALERT.dests.find((x) => x.id === t.dataset.id);
+      api('POST', '/api/alerts/destinations', { id: d.id, name: d.name, events: d.events, min_severity: d.min_severity, active: t.checked }).then(() => { toast(t.checked ? 'Channel turned on' : 'Channel turned off'); loadAlertAdmin(); }).catch((e) => { toast(e.message); loadAlertAdmin(); });
+    },
+  };
+  const ALERT_FORMS = {
+    slack(f) {
+      const fd = new FormData(f);
+      api('POST', '/api/alerts/destinations', { id: f.dataset.id || undefined, name: fd.get('name'), url: fd.get('url') || undefined, events: fd.getAll('events'), min_severity: fd.get('min_severity'), active: true })
+        .then(() => { closeModal(); toast(f.dataset.id ? 'Slack channel saved' : 'Slack channel added'); loadAlertAdmin(); }).catch((e) => toast(e.message));
+    },
+  };
 
   /* ---- Ask Cairn: the front door ---- */
   // The first page people see. One box that both searches the catalog (as you type) and asks
@@ -1919,6 +2020,7 @@
 
   /* ---- actions & forms used only with the server ---- */
   const SERVER_ACTIONS = {
+    ...ALERT_ACTIONS,
     logout: () => api('POST', '/api/logout', {}).finally(() => { location.hash = ''; location.reload(); }),
     'change-pw': () => openModal(`<form data-form="mypw" class="mform"><h2>Change your password</h2><label>Current password<input name="current" type="password" autocomplete="current-password" required></label><label>New password<input name="password" type="password" minlength="10" autocomplete="new-password" required><span class="faint small">At least 10 characters. Other devices will be signed out.</span></label>${mActions('Change password')}</form>`),
     'ask-chip': (el) => ask(el.dataset.q),
@@ -1974,6 +2076,7 @@
     },
   };
   const SERVER_CHANGE_ACTIONS = {
+    ...ALERT_CHANGE_ACTIONS,
     'acct-role': (t) => api('POST', '/api/accounts/' + t.dataset.id, { role: t.value }).then(() => { toast('Role updated'); loadSettingsExtras(); }).catch((e) => { toast(e.message); loadSettingsExtras(); }),
   };
   const SERVER_FORMS = {
@@ -2020,7 +2123,7 @@
     try { start = localStorage.getItem('cairn-start') || 'home'; } catch (e) { /* storage unavailable */ }
     return `<div class="page-head"><div><h1>Settings</h1><p class="sub">People, roles and workspace data.</p></div></div>
       <section class="card" style="margin-bottom:16px"><div class="card-h"><h2>Your preferences</h2></div>
-        <div class="row"><div class="grow"><b>Start page</b><div class="faint small">What you see when you open Cairn on this device.</div></div><select class="inp sm" data-act-change="start-page">${opts([['home', 'Ask: a single box to ask or search'], ['overview', 'Overview: workspace health and activity']], start)}</select></div></section>
+        <div class="row"><div class="grow"><b>Start page</b><div class="faint small">What you see when you open Cairn on this device.</div></div><select class="inp sm" data-act-change="start-page">${opts([['home', 'Ask: a single box to ask or search'], ['overview', 'Overview: workspace health and activity']], start)}</select></div>${API.on ? '<div id="alertPrefs"><div class="empty">Loading…</div></div>' : ''}</section>
       <div class="grid-2" style="margin-top:0">
         <section class="card"><div class="card-h"><h2>People</h2><button class="btn sm" data-act="add-user">+ Add person</button></div>
           ${db.users.map((u) => { const n = db.assets.filter((a) => a.steward === u.id).length, o = db.assets.filter((a) => a.owner === u.id).length; return `<div class="row">${avatar(u.id)}<div class="grow"><div style="font-weight:600">${esc(u.name)}${u.id === db.currentUser ? ' <span class="faint small">(you)</span>' : ''}</div><div class="faint small">${esc(u.role)}</div></div><span class="faint small">Owner of ${o} · Steward of ${n}</span></div>`; }).join('')}</section>
@@ -2365,7 +2468,7 @@
       const fd = new FormData(f), a = A(f.dataset.id);
       db.tasks.unshift({ id: uid('tk'), type: 'Issue', title: fd.get('title').trim(), note: fd.get('note').trim(), assetId: a.id, assignee: fd.get('assignee'), severity: fd.get('severity'), stage: 'New', status: 'Open', createdAt: now(), createdBy: db.currentUser });
       log(a, 'opened an incident on', fd.get('title').trim());
-      notify([fd.get('assignee'), ...a.followers], `${fd.get('severity')} incident on ${a.name}: ${fd.get('title').trim()}`, '#/quality?tab=incidents');
+      notify([fd.get('assignee'), ...a.followers], `${fd.get('severity')} incident on ${a.name}: ${fd.get('title').trim()}`, '#/quality?tab=incidents', 'incident');
       save(); closeModal(); toast('Incident opened'); render();
     },
     resolve(f) {
@@ -2373,7 +2476,7 @@
       Object.assign(t, { stage: 'Resolved', status: 'Done', resolution: fd.get('resolution'), rootCause: fd.get('rootCause').trim(), closedAt: now() });
       const ra = A(t.assetId);
       log(ra, 'resolved an incident on', `${t.title} (${t.resolution})`);
-      notify([t.createdBy, t.assignee, ...(ra ? ra.followers : [])], `Incident resolved on ${ra ? ra.name : 'an asset'}: ${t.title}`, '#/quality?tab=incidents');
+      notify([t.createdBy, t.assignee, ...(ra ? ra.followers : [])], `Incident resolved on ${ra ? ra.name : 'an asset'}: ${t.title}`, '#/quality?tab=incidents', 'incident');
       save(); closeModal(); toast('Incident resolved'); render();
     },
     announce(f) {
@@ -2382,7 +2485,7 @@
       db.announcements.unshift({ id: uid('an'), assetId: a.id, kind: fd.get('kind'), title: fd.get('title').trim(), body: fd.get('body').trim(), start: fd.get('start'), end: fd.get('end'), by: db.currentUser, at: now() });
       log(a, 'posted an announcement on', fd.get('title').trim());
       const downstream = fd.get('kind') === 'Notice' ? [] : impactOf(a.id).flatMap((x) => [x.owner, x.steward]);
-      notify([...a.followers, a.owner, a.steward, ...downstream], `${fd.get('kind')} on ${a.name}: ${fd.get('title').trim()}`, '#/asset/' + a.id);
+      notify([...a.followers, a.owner, a.steward, ...downstream], `${fd.get('kind')} on ${a.name}: ${fd.get('title').trim()}`, '#/asset/' + a.id, 'announcement');
       save(); closeModal(); toast('Announcement posted'); render();
     },
     comment(f) {
@@ -2391,7 +2494,9 @@
       a.comments.push({ id: uid('c'), user: db.currentUser, at: now(), text });
       log(a, 'commented on');
       const mentioned = db.users.filter((u) => text.toLowerCase().includes('@' + u.name.split(' ')[0].toLowerCase())).map((u) => u.id);
-      notify([...a.followers, a.owner, a.steward, ...mentioned], `${me().name} commented on ${a.name}: “${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”`, `#/asset/${a.id}/activity`);
+      const snippet = `“${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”`;
+      notify(mentioned, `${me().name} mentioned you on ${a.name}: ${snippet}`, `#/asset/${a.id}/activity`, 'mention');
+      notify([...a.followers, a.owner, a.steward].filter((u) => !mentioned.includes(u)), `${me().name} commented on ${a.name}: ${snippet}`, `#/asset/${a.id}/activity`, 'comment');
       save(); render();
     },
     product(f) {
@@ -2414,7 +2519,7 @@
       a.contract = { requiredColumns: fd.getAll('cols'), freshnessHours: Math.max(0.1, +fd.get('freshness')), minQuality: Math.max(0, Math.min(100, +fd.get('minQuality'))), owner: fd.get('owner'), terms: fd.get('terms').trim(), since: isNew ? today() : a.contract.since };
       recordVersion(a, [{ field: 'contract', from: isNew ? 'No contract' : 'Previous contract', to: `Freshness ≤ ${a.contract.freshnessHours}h · quality ≥ ${a.contract.minQuality}% · ${a.contract.requiredColumns.length} guaranteed column(s)` }]);
       log(a, isNew ? 'created a data contract for' : 'updated the data contract for');
-      notify([...impactOf(a.id).flatMap((x) => [x.owner, x.steward]), ...a.followers], `Data contract ${isNew ? 'published' : 'updated'} for ${a.name}`, `#/asset/${a.id}/contract`);
+      notify([...impactOf(a.id).flatMap((x) => [x.owner, x.steward]), ...a.followers], `Data contract ${isNew ? 'published' : 'updated'} for ${a.name}`, `#/asset/${a.id}/contract`, 'activity');
       save(); closeModal(); toast(isNew ? 'Contract created' : 'Contract saved'); go(`#/asset/${a.id}/contract`);
     },
     suggest(f) {
@@ -2423,7 +2528,7 @@
       const assignee = a.steward || a.owner || db.currentUser;
       db.tasks.unshift({ id: uid('tk'), type: 'Suggestion', field: 'description', from: a.description, proposed, title: `Update ${isBiz(a) ? 'definition' : 'description'} of “${a.name}”`, note: fd.get('reason').trim(), assetId: a.id, assignee, status: 'Open', createdAt: now(), createdBy: db.currentUser });
       log(a, 'suggested a change to');
-      notify([assignee], `${me().name} suggested a change to ${a.name}`, '#/tasks');
+      notify([assignee], `${me().name} suggested a change to ${a.name}`, '#/tasks', 'approval');
       save(); closeModal(); toast(`Suggestion sent to ${uname(assignee)}`); render();
     },
     kpi(f) { const k = db.kpis.find((x) => x.id === f.dataset.id); k.target = Math.max(0, Math.min(100, +new FormData(f).get('target'))); save(); closeModal(); toast('Target updated'); render(); },
@@ -2463,11 +2568,11 @@
       const pool = (a.reviewers && a.reviewers.length ? a.reviewers : [a.owner]).filter(Boolean);
       const approver = pool.find((u) => u !== db.currentUser) || pool[0] || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
       db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `Approve “${a.name}”`, assetId: a.id, assignee: approver, status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Review the ${a.type.toLowerCase()} and approve it for enterprise use.` });
-      notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id);
+      notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id, 'approval');
     }
     if (op === 'approve' || op === 'reject') {
       closeApprovals(a.id, op === 'approve' ? 'Approved' : 'Rejected');
-      notify([pending && pending.createdBy, a.owner, ...a.followers], `“${a.name}” was ${op === 'approve' ? 'approved' : 'rejected'} by ${me().name}`, '#/asset/' + a.id);
+      notify([pending && pending.createdBy, a.owner, ...a.followers], `“${a.name}” was ${op === 'approve' ? 'approved' : 'rejected'} by ${me().name}`, '#/asset/' + a.id, 'outcome');
     }
     log(a, verb);
     save(); toast(`${a.name}: ${next}`); render();
@@ -2490,7 +2595,7 @@
           const sev = a.tier === 1 ? 'Critical' : a.tier === 2 ? 'High' : 'Medium';
           db.tasks.unshift({ id: uid('tk'), type: 'Issue', title: `Rule failing: ${r.name}`, ruleId: r.id, assetId: a.id, assignee: a.steward || a.owner || db.currentUser, severity: sev, stage: 'New', status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Latest result ${lastRes(r).toFixed(2)}% is below the ${r.threshold}% threshold.` });
           log(a, 'opened an incident on', `rule “${r.name}” started failing`);
-          notify([a.steward || a.owner, ...a.followers], `${sev} incident: “${r.name}” is failing on ${a.name}`, '#/quality?tab=incidents');
+          notify([a.steward || a.owner, ...a.followers], `${sev} incident: “${r.name}” is failing on ${a.name}`, '#/quality?tab=incidents', 'incident');
         }
       }
     });
@@ -2587,7 +2692,7 @@
     const due = step.dueDays ? new Date(Date.now() + step.dueDays * 864e5).toISOString() : null;
     who.forEach((u) => db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
       run: run.id, wfStep: run.step, wfName: run.name, note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : ''}` }));
-    notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id);
+    notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id, 'approval');
   }
   const closeTasks = (list, resolution) => list.forEach((x) => Object.assign(x, { status: 'Done', resolution, closedAt: now() }));
   function decideStep(t, approve) {
@@ -2628,7 +2733,7 @@
     const what = run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : outcome === 'Cancelled' ? 'withdrew certification request for' : 'declined certification of')
       : outcome === 'Approved' ? 'approved' : outcome === 'Cancelled' ? 'withdrew the review of' : 'rejected';
     log(a, what, run.name);
-    if (outcome !== 'Cancelled') notify([run.by, a.owner, ...a.followers], `“${a.name}” was ${run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : 'not certified') : outcome.toLowerCase()} — ${run.name}`, '#/asset/' + a.id);
+    if (outcome !== 'Cancelled') notify([run.by, a.owner, ...a.followers], `“${a.name}” was ${run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : 'not certified') : outcome.toLowerCase()} — ${run.name}`, '#/asset/' + a.id, 'outcome');
   }
   function cancelRun(a) {
     const run = a.workflow;
@@ -2686,7 +2791,7 @@
     certify: (el) => {
       const a = A(el.dataset.id);
       if (a.certified) { if (!confirm(`Revoke certification of “${a.name}”?`)) return; recordVersion(a, [{ field: 'certified', from: 'Certified', to: 'Not certified' }]); a.certified = null; log(a, 'revoked certification of'); }
-      else { a.certified = { by: db.currentUser, at: now() }; recordVersion(a, [{ field: 'certified', from: 'Not certified', to: 'Certified' }]); log(a, 'certified'); notify([...a.followers, a.owner, a.steward], `${a.name} was certified by ${me().name}`, '#/asset/' + a.id); }
+      else { a.certified = { by: db.currentUser, at: now() }; recordVersion(a, [{ field: 'certified', from: 'Not certified', to: 'Certified' }]); log(a, 'certified'); notify([...a.followers, a.owner, a.steward], `${a.name} was certified by ${me().name}`, '#/asset/' + a.id, 'outcome'); }
       a.updatedAt = now(); save(); toast(a.certified ? 'Asset certified' : 'Certification revoked'); render();
     },
     'add-to-product': (el) => productAssetForm(null, el.dataset.id),
@@ -2728,7 +2833,7 @@
           log(a, 'accepted a suggested change to', `proposed by ${uname(t.createdBy)}`);
         }
         Object.assign(t, { status: 'Done', resolution: op === 'accept' ? 'Accepted' : 'Declined', closedAt: now() });
-        notify([t.createdBy], `Your suggestion for ${a ? a.name : 'an asset'} was ${op === 'accept' ? 'accepted' : 'declined'} by ${me().name}`, a ? '#/asset/' + a.id + '/history' : '#/tasks');
+        notify([t.createdBy], `Your suggestion for ${a ? a.name : 'an asset'} was ${op === 'accept' ? 'accepted' : 'declined'} by ${me().name}`, a ? '#/asset/' + a.id + '/history' : '#/tasks', 'outcome');
         save(); toast(op === 'accept' ? 'Change applied' : 'Suggestion declined'); render(); return;
       }
       if ((op === 'approve' || op === 'reject') && t.run) { decideAndSave(t, op === 'approve'); return; }
@@ -2759,7 +2864,7 @@
     ...MODEL_ACTIONS,
   };
   const CHANGE_ACTIONS = {
-    reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
+    reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
     'inc-sev': (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.severity = t.value; save(); toast(`Severity set to ${t.value}`); render(); },
     'inc-stage': (t) => {
       const tk = db.tasks.find((x) => x.id === t.dataset.id);

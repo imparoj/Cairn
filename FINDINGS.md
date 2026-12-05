@@ -422,3 +422,55 @@ To demo it, **Sources → edw → Simulate a bad load** rebuilds the warehouse w
 ## Verified
 - **Automated tests:** 81 pass. The 3 live-PostgreSQL tests also pass when pointed at the test database. New tests cover the detectors, false alarms, anomaly open/no-duplicate/recover, backups and restore, and a clean non-demo start with a command-line admin.
 - **README:** screenshots retaken with the new look, plus one of the detection panel.
+
+---
+
+# Part 7: Email and Slack alerts (Dec 5, 2026)
+
+The worker agent (Sonnet) built this. The deep-thinker agent (Opus) reviewed it, the worker fixed the findings, and I re-verified the result in the browser.
+
+## What it does
+- **Personal email alerts.** Each person chooses in **Settings → Your preferences → Email alerts** what reaches their inbox:
+  - approvals waiting for them
+  - incidents on things they own or steward
+  - tasks assigned to them
+  - mentions
+  - overdue reminders
+  - outcomes of their requests
+  - optionally comments, announcements, schema changes and other activity
+
+  Delivery is immediately, a daily summary (08:00 UTC by default) or off. There is a **Send test email** button.
+- **Slack channel alerts.** Admins add channels by pasting a Slack incoming-webhook link. Each channel picks its events (incidents, review requests, outcomes, schema changes, announcements) and a minimum incident severity.
+- **Overdue reminders.** A workflow step or incident that passes its due date reminds the assignee once.
+- **Reliable delivery.**
+  - Alerts go into an outbox and are sent in the background within seconds.
+  - Failures are retried at 1, 5, 15 and 60 minutes, then marked failed.
+  - Admins see recent deliveries, with **Send test** for each Slack channel.
+- **Preview mode.** With no mail server configured, emails are saved instead of sent, and admins can read each one in Settings. Set `CAIRN_SMTP_HOST` and the related settings (see `docs/DEPLOY.md`) to send real email.
+
+## What the review found, and the fixes
+| Finding | Fix |
+|---|---|
+| Any signed-in person, even a Viewer, could make Cairn email anyone with any text, post fake "certified" messages to Slack, or inflate an incident's severity | Emails from someone's action say "Sent by <name> (<email>) through Cairn." Each person is limited to 30 alert emails an hour. Slack outcome events require an Editor or above, and asset names come from the server. A Viewer's incidents count as Medium at most and say "Reported by". Announcements show who actually posted them. |
+| A delivered message could be sent again if saving its "sent" status failed | Each message is claimed before sending, and success is recorded separately, so a delivered message is never retried |
+| A slow mail server could stall scheduled scans and backups, and anyone could flood "Send test" | Sending happens only in the background. Test sends are limited to 5 per 10 minutes, and one mail connection is reused per batch. |
+| The first start, or an import, would remind every old overdue task at once | Only tasks that became overdue in the last 48 hours get a reminder; older ones are marked silently. A task whose due date moves and is missed again is reminded again. |
+| Smaller issues | Refuses to send a mail password without encryption. Doesn't follow redirects from Slack links. Rejects Slack links with ports, spaces or credentials. Fails at once on a broken Slack link. Keeps link tokens out of error messages. Prunes old delivery records. Gives a clear error for bad requests. |
+
+The review confirmed these were already sound:
+- **Slack links:** they can't be pointed anywhere but Slack, which was fuzzed against many tricks.
+- **Secrets:** webhook links are masked everywhere.
+- **Email headers:** email text can't add recipients.
+- **Admin screens:** every one is locked to admins.
+- **Stale edits:** a browser holding an out-of-date copy can't undo a reminder.
+
+## Verified
+- **Automated tests:** 130 pass, 49 of them for alerts, and 3 skip unless a live PostgreSQL database is configured.
+- **In the browser:**
+  - Submitting a glossary term emailed the steward within seconds, with attribution.
+  - The preview opens in Settings.
+  - A lookalike Slack link (`hooks.slack.com.evil.example`) is refused.
+  - The Settings sections fit at phone width.
+- **Not tested here:**
+  - Sending through a real mail server, because none is available on this computer.
+  - Posting to a real Slack workspace, which needs a webhook link from your Slack. Slack delivery was tested against a stand-in.

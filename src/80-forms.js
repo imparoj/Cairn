@@ -166,7 +166,7 @@
       const fd = new FormData(f), a = A(f.dataset.id);
       db.tasks.unshift({ id: uid('tk'), type: 'Issue', title: fd.get('title').trim(), note: fd.get('note').trim(), assetId: a.id, assignee: fd.get('assignee'), severity: fd.get('severity'), stage: 'New', status: 'Open', createdAt: now(), createdBy: db.currentUser });
       log(a, 'opened an incident on', fd.get('title').trim());
-      notify([fd.get('assignee'), ...a.followers], `${fd.get('severity')} incident on ${a.name}: ${fd.get('title').trim()}`, '#/quality?tab=incidents');
+      notify([fd.get('assignee'), ...a.followers], `${fd.get('severity')} incident on ${a.name}: ${fd.get('title').trim()}`, '#/quality?tab=incidents', 'incident');
       save(); closeModal(); toast('Incident opened'); render();
     },
     resolve(f) {
@@ -174,7 +174,7 @@
       Object.assign(t, { stage: 'Resolved', status: 'Done', resolution: fd.get('resolution'), rootCause: fd.get('rootCause').trim(), closedAt: now() });
       const ra = A(t.assetId);
       log(ra, 'resolved an incident on', `${t.title} (${t.resolution})`);
-      notify([t.createdBy, t.assignee, ...(ra ? ra.followers : [])], `Incident resolved on ${ra ? ra.name : 'an asset'}: ${t.title}`, '#/quality?tab=incidents');
+      notify([t.createdBy, t.assignee, ...(ra ? ra.followers : [])], `Incident resolved on ${ra ? ra.name : 'an asset'}: ${t.title}`, '#/quality?tab=incidents', 'incident');
       save(); closeModal(); toast('Incident resolved'); render();
     },
     announce(f) {
@@ -183,7 +183,7 @@
       db.announcements.unshift({ id: uid('an'), assetId: a.id, kind: fd.get('kind'), title: fd.get('title').trim(), body: fd.get('body').trim(), start: fd.get('start'), end: fd.get('end'), by: db.currentUser, at: now() });
       log(a, 'posted an announcement on', fd.get('title').trim());
       const downstream = fd.get('kind') === 'Notice' ? [] : impactOf(a.id).flatMap((x) => [x.owner, x.steward]);
-      notify([...a.followers, a.owner, a.steward, ...downstream], `${fd.get('kind')} on ${a.name}: ${fd.get('title').trim()}`, '#/asset/' + a.id);
+      notify([...a.followers, a.owner, a.steward, ...downstream], `${fd.get('kind')} on ${a.name}: ${fd.get('title').trim()}`, '#/asset/' + a.id, 'announcement');
       save(); closeModal(); toast('Announcement posted'); render();
     },
     comment(f) {
@@ -192,7 +192,9 @@
       a.comments.push({ id: uid('c'), user: db.currentUser, at: now(), text });
       log(a, 'commented on');
       const mentioned = db.users.filter((u) => text.toLowerCase().includes('@' + u.name.split(' ')[0].toLowerCase())).map((u) => u.id);
-      notify([...a.followers, a.owner, a.steward, ...mentioned], `${me().name} commented on ${a.name}: “${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”`, `#/asset/${a.id}/activity`);
+      const snippet = `“${text.slice(0, 60)}${text.length > 60 ? '…' : ''}”`;
+      notify(mentioned, `${me().name} mentioned you on ${a.name}: ${snippet}`, `#/asset/${a.id}/activity`, 'mention');
+      notify([...a.followers, a.owner, a.steward].filter((u) => !mentioned.includes(u)), `${me().name} commented on ${a.name}: ${snippet}`, `#/asset/${a.id}/activity`, 'comment');
       save(); render();
     },
     product(f) {
@@ -215,7 +217,7 @@
       a.contract = { requiredColumns: fd.getAll('cols'), freshnessHours: Math.max(0.1, +fd.get('freshness')), minQuality: Math.max(0, Math.min(100, +fd.get('minQuality'))), owner: fd.get('owner'), terms: fd.get('terms').trim(), since: isNew ? today() : a.contract.since };
       recordVersion(a, [{ field: 'contract', from: isNew ? 'No contract' : 'Previous contract', to: `Freshness ≤ ${a.contract.freshnessHours}h · quality ≥ ${a.contract.minQuality}% · ${a.contract.requiredColumns.length} guaranteed column(s)` }]);
       log(a, isNew ? 'created a data contract for' : 'updated the data contract for');
-      notify([...impactOf(a.id).flatMap((x) => [x.owner, x.steward]), ...a.followers], `Data contract ${isNew ? 'published' : 'updated'} for ${a.name}`, `#/asset/${a.id}/contract`);
+      notify([...impactOf(a.id).flatMap((x) => [x.owner, x.steward]), ...a.followers], `Data contract ${isNew ? 'published' : 'updated'} for ${a.name}`, `#/asset/${a.id}/contract`, 'activity');
       save(); closeModal(); toast(isNew ? 'Contract created' : 'Contract saved'); go(`#/asset/${a.id}/contract`);
     },
     suggest(f) {
@@ -224,7 +226,7 @@
       const assignee = a.steward || a.owner || db.currentUser;
       db.tasks.unshift({ id: uid('tk'), type: 'Suggestion', field: 'description', from: a.description, proposed, title: `Update ${isBiz(a) ? 'definition' : 'description'} of “${a.name}”`, note: fd.get('reason').trim(), assetId: a.id, assignee, status: 'Open', createdAt: now(), createdBy: db.currentUser });
       log(a, 'suggested a change to');
-      notify([assignee], `${me().name} suggested a change to ${a.name}`, '#/tasks');
+      notify([assignee], `${me().name} suggested a change to ${a.name}`, '#/tasks', 'approval');
       save(); closeModal(); toast(`Suggestion sent to ${uname(assignee)}`); render();
     },
     kpi(f) { const k = db.kpis.find((x) => x.id === f.dataset.id); k.target = Math.max(0, Math.min(100, +new FormData(f).get('target'))); save(); closeModal(); toast('Target updated'); render(); },

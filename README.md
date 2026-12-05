@@ -92,6 +92,7 @@ The server checks the role on every change, and the app hides controls the role 
   - Each change is saved item by item.
   - Other people's changes appear within about four seconds.
   - If two people edit the same item at once, the second save is refused rather than silently overwriting the first.
+- **Alerts.** Email and Slack. Each person picks what Cairn emails them and when (immediately or a daily summary), and admins post incidents, review requests and other events to Slack channels. Without a mail server, email is saved to `data/mail-outbox/` for preview. See [docs/DEPLOY.md](docs/DEPLOY.md#alerts-email-and-slack).
 - **Search.** Global search uses a full-text index with ranking and prefix matching. It also supports Cairn's field filters, for example `type:table tier:1 cls:pii`.
 - **Sources** (sidebar → Sources). Connectors for SQLite files, folders of CSV files and PostgreSQL. A scan does the following:
   - harvests tables and columns

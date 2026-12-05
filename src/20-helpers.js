@@ -167,8 +167,8 @@
   }
 
   /* notifications & permissions */
-  function notify(users, text, href) {
-    [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false }));
+  function notify(users, text, href, kind) {
+    [...new Set(users)].filter((u) => u && u !== db.currentUser && U(u)).forEach((u) => db.notifications.unshift({ id: uid('nt'), user: u, at: now(), text, href: href || '#/home', read: false, kind: kind || 'activity' }));
     if (db.notifications.length > 300) db.notifications.length = 300;
   }
   /* columns whose values look like personal data but that aren't classified yet */

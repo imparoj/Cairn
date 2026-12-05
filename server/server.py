@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'demo'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
+import alerts  # noqa: E402
 import api_v1  # noqa: E402
 import assistant  # noqa: E402
 import build  # noqa: E402
@@ -75,6 +76,7 @@ DEMO_CHECKS = {
 }
 
 store = None
+alert_service = None
 login_limiter = RateLimiter(5, 300)
 TLS = False  # set in main(): cookies get the Secure flag and responses send HSTS
 OIDC = None
@@ -264,6 +266,7 @@ def scheduler_loop():
             auto_backup()
         except Exception:
             traceback.print_exc()
+        alert_service.tick()
         try:
             if store.is_empty():
                 continue
@@ -513,6 +516,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 return self.err(400, 'Check the request parameters')
             return self.send(code, body)
+        if p == '/api/alerts' or p.startswith('/api/alerts/'):
+            code, body = alert_service.handle(verb, p, a, data or {}, q)
+            return self.send(code, body)
         if p == '/api/tokens' or p.startswith('/api/tokens/'):
             return self.api_tokens(verb, p, a, data)
         me = {'account': a['id'], 'user': a['user_id'], 'email': a['email'], 'role': a['role'], 'roleLabel': ROLE_LABEL[a['role']]}
@@ -640,6 +646,10 @@ class Handler(BaseHTTPRequestHandler):
                          headers={'Set-Cookie': self.cookie(tok)})
 
     def sync(self, a, data):
+        with store.client_write():
+            return self._sync(a, data)
+
+    def _sync(self, a, data):
         changes = data.get('changes') or {}
         base = data.get('baseRevs') or {}
         with store.lock, store.db() as c:
@@ -667,6 +677,7 @@ class Handler(BaseHTTPRequestHandler):
                 changes = {coll: {'upsert': [x for x in ch.get('upsert', []) if (coll, str(x.get('id'))) not in skip], 'delete': ch.get('delete', [])}
                            for coll, ch in changes.items()}
             rev = store.write(changes, a['user_id'], c)
+        store.flush_hooks()
         n = sum(len(ch.get('upsert', [])) + len(ch.get('delete', [])) for ch in changes.values())
         if any(coll not in ('views', 'snapshots', 'notifications') for coll in changes):
             store.audit(a['email'], 'sync', '', {coll: len(ch.get('upsert', [])) + len(ch.get('delete', [])) for coll, ch in changes.items()})
@@ -863,7 +874,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global store
+    global store, alert_service
     ap = argparse.ArgumentParser(description='Cairn data governance server')
     ap.add_argument('--port', type=int, default=int(os.environ.get('PORT', 8765)))
     ap.add_argument('--host', default=os.environ.get('HOST', '127.0.0.1'))
@@ -878,6 +889,7 @@ def main():
     if build.build():
         print('Rebuilt app.js from src/')
     store = Store(os.path.join(DATA_DIR, 'cairn.db'))
+    alert_service = alerts.Alerts(store, DATA_DIR, args.port)
     if DEMO:
         ensure_demo_accounts()
         ensure_demo_connections()
@@ -885,6 +897,7 @@ def main():
         print('No sign-ins yet. Create the first admin:  python3 server/manage.py create-admin --email you@company.com --name "Your Name"')
     if ensure_metamodel():
         print('Added the default data model and workflows')
+    alert_service.start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     httpd.daemon_threads = True

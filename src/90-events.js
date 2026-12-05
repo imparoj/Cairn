@@ -16,7 +16,7 @@
     certify: (el) => {
       const a = A(el.dataset.id);
       if (a.certified) { if (!confirm(`Revoke certification of “${a.name}”?`)) return; recordVersion(a, [{ field: 'certified', from: 'Certified', to: 'Not certified' }]); a.certified = null; log(a, 'revoked certification of'); }
-      else { a.certified = { by: db.currentUser, at: now() }; recordVersion(a, [{ field: 'certified', from: 'Not certified', to: 'Certified' }]); log(a, 'certified'); notify([...a.followers, a.owner, a.steward], `${a.name} was certified by ${me().name}`, '#/asset/' + a.id); }
+      else { a.certified = { by: db.currentUser, at: now() }; recordVersion(a, [{ field: 'certified', from: 'Not certified', to: 'Certified' }]); log(a, 'certified'); notify([...a.followers, a.owner, a.steward], `${a.name} was certified by ${me().name}`, '#/asset/' + a.id, 'outcome'); }
       a.updatedAt = now(); save(); toast(a.certified ? 'Asset certified' : 'Certification revoked'); render();
     },
     'add-to-product': (el) => productAssetForm(null, el.dataset.id),
@@ -58,7 +58,7 @@
           log(a, 'accepted a suggested change to', `proposed by ${uname(t.createdBy)}`);
         }
         Object.assign(t, { status: 'Done', resolution: op === 'accept' ? 'Accepted' : 'Declined', closedAt: now() });
-        notify([t.createdBy], `Your suggestion for ${a ? a.name : 'an asset'} was ${op === 'accept' ? 'accepted' : 'declined'} by ${me().name}`, a ? '#/asset/' + a.id + '/history' : '#/tasks');
+        notify([t.createdBy], `Your suggestion for ${a ? a.name : 'an asset'} was ${op === 'accept' ? 'accepted' : 'declined'} by ${me().name}`, a ? '#/asset/' + a.id + '/history' : '#/tasks', 'outcome');
         save(); toast(op === 'accept' ? 'Change applied' : 'Suggestion declined'); render(); return;
       }
       if ((op === 'approve' || op === 'reject') && t.run) { decideAndSave(t, op === 'approve'); return; }
@@ -89,7 +89,7 @@
     ...MODEL_ACTIONS,
   };
   const CHANGE_ACTIONS = {
-    reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
+    reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
     'inc-sev': (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.severity = t.value; save(); toast(`Severity set to ${t.value}`); render(); },
     'inc-stage': (t) => {
       const tk = db.tasks.find((x) => x.id === t.dataset.id);

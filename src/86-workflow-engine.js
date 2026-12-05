@@ -34,7 +34,7 @@
     const due = step.dueDays ? new Date(Date.now() + step.dueDays * 864e5).toISOString() : null;
     who.forEach((u) => db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
       run: run.id, wfStep: run.step, wfName: run.name, note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : ''}` }));
-    notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id);
+    notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id, 'approval');
   }
   const closeTasks = (list, resolution) => list.forEach((x) => Object.assign(x, { status: 'Done', resolution, closedAt: now() }));
   function decideStep(t, approve) {
@@ -75,7 +75,7 @@
     const what = run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : outcome === 'Cancelled' ? 'withdrew certification request for' : 'declined certification of')
       : outcome === 'Approved' ? 'approved' : outcome === 'Cancelled' ? 'withdrew the review of' : 'rejected';
     log(a, what, run.name);
-    if (outcome !== 'Cancelled') notify([run.by, a.owner, ...a.followers], `“${a.name}” was ${run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : 'not certified') : outcome.toLowerCase()} — ${run.name}`, '#/asset/' + a.id);
+    if (outcome !== 'Cancelled') notify([run.by, a.owner, ...a.followers], `“${a.name}” was ${run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : 'not certified') : outcome.toLowerCase()} — ${run.name}`, '#/asset/' + a.id, 'outcome');
   }
   function cancelRun(a) {
     const run = a.workflow;

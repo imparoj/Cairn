@@ -1,5 +1,6 @@
   /* ---- actions & forms used only with the server ---- */
   const SERVER_ACTIONS = {
+    ...ALERT_ACTIONS,
     logout: () => api('POST', '/api/logout', {}).finally(() => { location.hash = ''; location.reload(); }),
     'change-pw': () => openModal(`<form data-form="mypw" class="mform"><h2>Change your password</h2><label>Current password<input name="current" type="password" autocomplete="current-password" required></label><label>New password<input name="password" type="password" minlength="10" autocomplete="new-password" required><span class="faint small">At least 10 characters. Other devices will be signed out.</span></label>${mActions('Change password')}</form>`),
     'ask-chip': (el) => ask(el.dataset.q),
@@ -55,6 +56,7 @@
     },
   };
   const SERVER_CHANGE_ACTIONS = {
+    ...ALERT_CHANGE_ACTIONS,
     'acct-role': (t) => api('POST', '/api/accounts/' + t.dataset.id, { role: t.value }).then(() => { toast('Role updated'); loadSettingsExtras(); }).catch((e) => { toast(e.message); loadSettingsExtras(); }),
   };
   const SERVER_FORMS = {

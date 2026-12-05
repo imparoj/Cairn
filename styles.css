@@ -638,3 +638,13 @@ body.front-page .sync { margin-left: 0; }
 .notice.anomaly .btn, .notice.detect .btn:not(.primary) { color: var(--text); }
 .detect-card { margin-bottom: 16px; }
 .detect-card h2 .ic { width: 16px; height: 16px; vertical-align: -2px; color: var(--accent); }
+
+/* ---------- v11: email and Slack alerts ---------- */
+.alert-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 16px; padding: 10px 0 2px; }
+.alert-kinds.off { opacity: .5; }
+.alert-kinds .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); font-weight: 400; }
+.delivery-ch { flex: none; min-width: 52px; justify-content: center; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linkish:hover { text-decoration: underline; }
+.mail-pre { margin: 0; padding: 12px 14px; background: var(--surface-2, var(--grey-soft)); border: 1px solid var(--border); border-radius: 8px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
+.card .bad { color: var(--bad); }
