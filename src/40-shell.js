@@ -2,7 +2,7 @@
   const NAV = [
     ['home', 'Ask', 'ask'], ['overview', 'Overview', 'overview'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
     ['lineage', 'Lineage'], ['quality', 'Data Quality'], ['policies', 'Policies & Privacy'], ['insights', 'Insights'], null,
-    ['sources', 'Sources'], ['tasks', 'Tasks'], ['model', 'Data model'], ['settings', 'Settings'],
+    ['sources', 'Sources'], ['tasks', 'Tasks'], ['teams', 'Teams'], ['model', 'Data model'], ['settings', 'Settings'],
   ];
   function renderNav(active) {
     const myOpen = db.tasks.filter((t) => t.status === 'Open' && t.assignee === db.currentUser).length;
@@ -50,6 +50,7 @@
       case 'policies': html = vPolicies(); break;
       case 'insights': html = vInsights(); break;
       case 'tasks': html = vTasks(q); break;
+      case 'teams': html = parts[1] ? vTeam(parts[1]) : vTeams(); break;
       case 'settings': html = vSettings(); break;
       case 'model': html = vModel(q); break;
       case 'sources': html = vSources(); break;

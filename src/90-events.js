@@ -87,6 +87,9 @@
     },
     ...SERVER_ACTIONS,
     ...MODEL_ACTIONS,
+    ...TEAM_ACTIONS,
+    ...ACCESS_ACTIONS,
+    ...BULK_ACTIONS,
   };
   const CHANGE_ACTIONS = {
     reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
@@ -100,6 +103,8 @@
     'start-page': (t) => { try { localStorage.setItem('cairn-start', t.value); } catch (e) { /* storage unavailable */ } toast(t.value === 'overview' ? 'Cairn will open on the Overview' : 'Cairn will open on Ask'); },
     'lin-depth': (t) => { const { q } = parseHash(); q.set(t.dataset.k, t.value); go(t.dataset.base + '?' + q.toString()); },
     ...SERVER_CHANGE_ACTIONS,
+    ...TEAM_CHANGE_ACTIONS,
+    ...BULK_CHANGE_ACTIONS,
   };
 
   document.addEventListener('click', (e) => {
@@ -128,6 +133,8 @@
     if (t.id === 'userSel') { db.currentUser = t.value; save(); toast(`Now acting as ${me().name}`); render(); }
     else if (t.id === 'lin-sel') go('#/lineage/' + t.value);
     else if (t.id === 'cat-sort') { cat.sort = t.value; history.replaceState(null, '', catHash({})); renderCat(); }
+    else if (t.form && t.form.dataset.form === 'bulk') bulkSummary(t.form);
+    else if (t.name === 'trigger' && t.form && t.form.dataset.form === 'mwf') t.form.querySelectorAll('.sens-opt').forEach((el) => { el.hidden = t.value !== 'access'; });
     else if (t.id === 'gl-dom') { gl.domain = t.value; renderGloss(); }
     else if (t.name === 'type' && t.form && t.form.dataset.form === 'asset') {
       if (!t.form.dataset.id) t.form.domainId.value = suggestDomain(t.value);

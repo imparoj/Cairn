@@ -180,8 +180,8 @@
     if (t.type === 'Approval') return (a.reviewers || []).includes(db.currentUser);
     return a.owner === db.currentUser || a.steward === db.currentUser;
   }
-  const TASK_LABEL = { Issue: 'Incident', Approval: 'Approval', Suggestion: 'Suggestion' };
-  const TASK_CLS = { Issue: 'bad', Approval: 'info', Suggestion: 'warn' };
+  const TASK_LABEL = { Issue: 'Incident', Approval: 'Approval', Suggestion: 'Suggestion', Access: 'Access request' };
+  const TASK_CLS = { Issue: 'bad', Approval: 'info', Suggestion: 'warn', Access: 'info' };
   function trackView(id) {
     const v = db.views[db.currentUser] || [];
     if (v[0] === id) return;
@@ -190,7 +190,7 @@
   }
 
   /* search with field filters, e.g. "revenue type:table tier:1 owner:marcus" */
-  const SEARCH_KEYS = ['type', 'tier', 'owner', 'steward', 'cls', 'tag', 'status', 'domain', 'cert', 'product'];
+  const SEARCH_KEYS = ['type', 'tier', 'owner', 'steward', 'cls', 'tag', 'status', 'domain', 'cert', 'product', 'team'];
   function parseQuery(s) {
     const filters = [];
     const text = String(s || '').replace(/(\w+):("([^"]*)"|\S+)/g, (m, k, v, qv) => {
@@ -211,6 +211,7 @@
       case 'domain': return ((D(a.domainId) || {}).name || '').toLowerCase().includes(v);
       case 'cert': return ['yes', 'true', '1'].includes(v) === !!a.certified;
       case 'product': return productsOf(a.id).some((p) => p.name.toLowerCase().includes(v));
+      case 'team': return !!a.ownerTeam && teamName(a.ownerTeam).toLowerCase().includes(v);
       default: return true;
     }
   }

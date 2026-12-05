@@ -11,7 +11,7 @@
         const prev = a.status; a.status = 'Under Review'; a.updatedAt = now();
         recordVersion(a, [{ field: 'status', from: prev, to: 'Under Review' }]);
         startWorkflow(a, wf, 'approval'); log(a, 'submitted for review', wf.name);
-        save(); toast(`Submitted — ${wf.steps[0].name} is next`); render(); return;
+        save(); toast(a.workflow ? `Submitted — ${a.workflow.steps[a.workflow.step].name} is next` : `${a.name} was approved`); render(); return;
       }
     }
     if ((op === 'reopen' || op === 'deprecate') && a.workflow) cancelRun(a);
@@ -62,17 +62,30 @@
     });
     save(); toast(`Ran ${db.rules.length} checks${opened ? ` · ${opened} incident${opened > 1 ? 's' : ''} opened` : ''}`); render();
   }
-  function deleteAsset(a) {
-    if (!confirm(`Delete “${a.name}”? Its relations, quality rules, incidents and announcements will also be removed. This cannot be undone.`)) return;
-    const kids = descendants(a.id);
-    const ids = new Set([a.id]);
-    if (kids.length && confirm(`Also delete its ${kids.length} child asset(s)?`)) kids.forEach((k) => ids.add(k.id));
+  /* Remove assets and everything that only exists for them: relations, rules, incidents and tasks, announcements,
+     access requests, and their place in data products. One place, so deleting one asset and deleting a hundred behave alike. */
+  function removeAssets(ids) {
+    // Access records stay: granted access becomes Revoked so scripts can still take the database permission away, and waiting requests are withdrawn.
+    (db.access || []).filter((x) => ids.has(x.assetId)).forEach((x) => {
+      const a = A(x.assetId), ts = now();
+      if (x.status === 'Approved') {
+        Object.assign(x, { status: 'Revoked', revokedAt: ts, revokedBy: db.currentUser, revokeReason: 'Asset deleted' });
+        notify([x.requester, a && a.owner], `${uname(x.requester)}’s access to “${a ? a.name : 'an asset'}” ended because the asset was deleted${x.provisioned ? '. The database permission may need removing' : ''}`, '#/settings', 'outcome');
+      } else if (x.status === 'Pending') Object.assign(x, { status: 'Withdrawn', workflow: null, lastWorkflow: Object.assign({}, x.workflow, { endedAt: ts, outcome: 'Cancelled' }), decidedAt: ts });
+    });
     db.assets = db.assets.filter((x) => !ids.has(x.id));
     db.relations = db.relations.filter((r) => !ids.has(r.source) && !ids.has(r.target));
     db.rules = db.rules.filter((r) => !ids.has(r.assetId));
     db.tasks = db.tasks.filter((t) => !ids.has(t.assetId));
     db.announcements = db.announcements.filter((n) => !ids.has(n.assetId));
     db.products.forEach((p) => (p.assets = p.assets.filter((x) => !ids.has(x))));
+  }
+  function deleteAsset(a) {
+    if (!confirm(`Delete “${a.name}”? Its relations, quality rules, incidents and announcements will also be removed. This cannot be undone.`)) return;
+    const kids = descendants(a.id);
+    const ids = new Set([a.id]);
+    if (kids.length && confirm(`Also delete its ${kids.length} child asset(s)?`)) kids.forEach((k) => ids.add(k.id));
+    removeAssets(ids);
     log(a, 'deleted');
     db.activity[0].assetId = null;
     save(); toast('Asset deleted'); go('#/catalog');

@@ -5,7 +5,7 @@
     ['mention', 'Mentions'], ['overdue', 'Overdue reminders'], ['outcome', 'Outcomes of my requests'],
     ['comment', 'Comments on things I follow'], ['announcement', 'Announcements on things I follow'], ['schema', 'Schema changes'], ['activity', 'Other activity'],
   ];
-  const ALERT_EVENTS = [['incident', 'Incidents'], ['approval', 'Review requests'], ['outcome', 'Approvals, rejections and certifications'], ['schema', 'Schema changes'], ['announcement', 'Announcements']];
+  const ALERT_EVENTS = [['incident', 'Incidents'], ['approval', 'Review requests'], ['outcome', 'Approvals, rejections and certifications'], ['schema', 'Schema changes'], ['announcement', 'Announcements'], ['access', 'Data access requests and decisions']];
   const ALERT_EVENT_LABEL = Object.fromEntries(ALERT_EVENTS);
   const PREVIEW_NOTE = 'Email is in preview mode: messages are saved, not sent. Set CAIRN_SMTP_HOST to send real email (see docs/DEPLOY.md).';
 

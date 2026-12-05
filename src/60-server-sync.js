@@ -1,5 +1,5 @@
   /* ================= server mode: shared workspace, sign-in, roles ================= */
-  const SYNC_COLLS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity', 'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows'];
+  const SYNC_COLLS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity', 'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows', 'teams', 'access'];
   const NO_DELETE = new Set(['activity', 'notifications', 'snapshots']);
   const RANK = { viewer: 0, editor: 1, steward: 2, admin: 3 };
   const ROLE_HELP = {
@@ -51,10 +51,11 @@
     if (!API.dirty) return;
     API.dirty = false;
     const { changes, base, next } = computeDiff();
-    if (!Object.keys(changes).length) { setSaved('All changes saved'); return; }
+    if (!Object.keys(changes).length) { API.lastSyncOk = true; setSaved('All changes saved'); return; }
     try {
       const res = await api('POST', '/api/sync', { changes, baseRevs: base });
       API.shadow = next;
+      API.lastSyncOk = !(res.conflicts || []).length;
       const skip = new Set((res.conflicts || []).map((x) => x.coll + '|' + x.id));
       Object.entries(changes).forEach(([c, ch]) => ch.upsert.forEach((x) => { if (!skip.has(c + '|' + x.id)) (API.revs[c] = API.revs[c] || {})[x.id] = res.rev; }));
       setSaved('All changes saved');
@@ -64,6 +65,7 @@
         await reloadWorkspace();
       }
     } catch (e) {
+      API.lastSyncOk = false;
       if (e.status === 403 || e.status === 400 || e.status === 409) { toast(e.message); await reloadWorkspace(); }
       else if (e.status !== 401) { API.dirty = true; setSaved('Offline — retrying…', 'bad'); setTimeout(runSync, 4000); }
     }
@@ -123,7 +125,7 @@
   }
   function applyWorkspace(r) {
     db = migrate(r.workspace);
-    ['announcements', 'products', 'kpis', 'notifications', 'snapshots', 'activity', 'tasks', 'types', 'reltypes', 'workflows'].forEach((k) => { db[k] = db[k] || []; });
+    ['announcements', 'products', 'kpis', 'notifications', 'snapshots', 'activity', 'tasks', 'types', 'reltypes', 'workflows', 'teams', 'access'].forEach((k) => { db[k] = db[k] || []; });
     db.views = db.views || {};
     db.currentUser = API.me.user;
     API.rev = r.rev;

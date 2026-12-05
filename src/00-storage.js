@@ -13,6 +13,7 @@
 
   /* Upgrade older workspaces in place so user data is never lost. */
   function migrate(d) {
+    if (d) ['teams', 'access'].forEach((k) => { d[k] = d[k] || []; });  // collections added after the first release
     if (!d || d.version >= 3) return d;
     const iso = (days) => new Date(Date.now() + days * 864e5).toISOString();
     if (d.version < 2) migrateV2(d, iso);

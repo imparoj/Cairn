@@ -18,6 +18,7 @@
 
   /* Upgrade older workspaces in place so user data is never lost. */
   function migrate(d) {
+    if (d) ['teams', 'access'].forEach((k) => { d[k] = d[k] || []; });  // collections added after the first release
     if (!d || d.version >= 3) return d;
     const iso = (days) => new Date(Date.now() + days * 864e5).toISOString();
     if (d.version < 2) migrateV2(d, iso);
@@ -154,6 +155,8 @@
     history: 'M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4M12 8v4l3 2',
     send: 'M12 19V5M6 11l6-6 6 6',
     overview: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M4 21h16',
+    teams: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2.7-5 6-5s6 2 6 5M16.5 11a2.5 2.5 0 1 0 0-5M17 14c2.4.3 4 2 4 5',
+    access: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5zM12 15v2',
   };
   const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[n]}"/></svg>`;
 
@@ -163,7 +166,7 @@
   const BUILTIN_TYPE_META = JSON.parse(JSON.stringify(TYPE_META));
   const ATTR_KINDS = { text: 'Short text', longtext: 'Long text', number: 'Number', date: 'Date', choice: 'Single choice', multichoice: 'Multiple choice', boolean: 'Yes / no', url: 'Link', user: 'Person' };
   const TYPE_GROUPS = ['Business', 'Technical', 'Governance', 'Analytics'];
-  const DEFAULTS = window.CairnDefaults || { types: [], reltypes: [], workflows: [], demoAssets: [] };
+  const DEFAULTS = window.CairnDefaults || { types: [], reltypes: [], workflows: [], demoAssets: [], demoTeams: [], demoTeamOwners: {}, demoWorkflowPatch: {} };
   const typeDefs = () => (db && db.types && db.types.length ? db.types : DEFAULTS.types);
   const relDefs = () => (db && db.reltypes && db.reltypes.length ? db.reltypes : DEFAULTS.reltypes);
   const typeDef = (name) => typeDefs().find((t) => t.name === name);
@@ -189,6 +192,34 @@
 
   /* Load the default data model into a browser-only workspace (the server does this for shared workspaces). */
   function seedMetamodelLocal(d) {
+    seedMetamodelCore(d);
+    seedLocalExtras(d);
+  }
+  /* What later versions add to a browser-only workspace that already exists: the "Data access" workflow, and the demo teams. Each is added once. */
+  function seedLocalExtras(d) {
+    const copy = (x) => JSON.parse(JSON.stringify(x));
+    d.teams = d.teams || []; d.access = d.access || []; d.workflows = d.workflows || [];
+    const demo = d.assets.some((a) => a.id === 'tb_fact');
+    if (demo && !d.teamsSeeded && !d.teams.length) {
+      d.teams = copy(DEFAULTS.demoTeams || []).map((t) => Object.assign(t, { createdAt: new Date().toISOString() }));
+      Object.entries(DEFAULTS.demoTeamOwners || {}).forEach(([tid, ids]) => ids.forEach((id) => { const a = d.assets.find((x) => x.id === id); if (a && !a.ownerTeam) a.ownerTeam = tid; }));
+    }
+    if (demo) d.teamsSeeded = true;
+    if (!d.accessWfSeeded) {
+      if (!d.workflows.some((w) => w.trigger === 'access')) {
+        const wf = (DEFAULTS.workflows || []).find((w) => w.trigger === 'access');
+        if (wf) d.workflows.push(copy(wf));
+      }
+      d.accessWfSeeded = true;
+    }
+    if (demo && d.teams.some((t) => t.id === 'tm_priv')) {  // the privacy review of the access workflow goes to the Privacy Office
+      Object.entries(DEFAULTS.demoWorkflowPatch || {}).forEach(([wid, steps]) => {
+        const w = d.workflows.find((x) => x.id === wid);
+        if (w) w.steps.forEach((s) => { if (steps[s.id] && s.assignee === 'role:steward') Object.assign(s, steps[s.id]); });
+      });
+    }
+  }
+  function seedMetamodelCore(d) {
     if (d.types && d.types.length) return;
     const copy = (x) => JSON.parse(JSON.stringify(x));
     d.types = copy(DEFAULTS.types); d.reltypes = copy(DEFAULTS.reltypes); d.workflows = copy(DEFAULTS.workflows);
@@ -435,8 +466,8 @@
     if (t.type === 'Approval') return (a.reviewers || []).includes(db.currentUser);
     return a.owner === db.currentUser || a.steward === db.currentUser;
   }
-  const TASK_LABEL = { Issue: 'Incident', Approval: 'Approval', Suggestion: 'Suggestion' };
-  const TASK_CLS = { Issue: 'bad', Approval: 'info', Suggestion: 'warn' };
+  const TASK_LABEL = { Issue: 'Incident', Approval: 'Approval', Suggestion: 'Suggestion', Access: 'Access request' };
+  const TASK_CLS = { Issue: 'bad', Approval: 'info', Suggestion: 'warn', Access: 'info' };
   function trackView(id) {
     const v = db.views[db.currentUser] || [];
     if (v[0] === id) return;
@@ -445,7 +476,7 @@
   }
 
   /* search with field filters, e.g. "revenue type:table tier:1 owner:marcus" */
-  const SEARCH_KEYS = ['type', 'tier', 'owner', 'steward', 'cls', 'tag', 'status', 'domain', 'cert', 'product'];
+  const SEARCH_KEYS = ['type', 'tier', 'owner', 'steward', 'cls', 'tag', 'status', 'domain', 'cert', 'product', 'team'];
   function parseQuery(s) {
     const filters = [];
     const text = String(s || '').replace(/(\w+):("([^"]*)"|\S+)/g, (m, k, v, qv) => {
@@ -466,6 +497,7 @@
       case 'domain': return ((D(a.domainId) || {}).name || '').toLowerCase().includes(v);
       case 'cert': return ['yes', 'true', '1'].includes(v) === !!a.certified;
       case 'product': return productsOf(a.id).some((p) => p.name.toLowerCase().includes(v));
+      case 'team': return !!a.ownerTeam && teamName(a.ownerTeam).toLowerCase().includes(v);
       default: return true;
     }
   }
@@ -591,7 +623,7 @@
   const NAV = [
     ['home', 'Ask', 'ask'], ['overview', 'Overview', 'overview'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
     ['lineage', 'Lineage'], ['quality', 'Data Quality'], ['policies', 'Policies & Privacy'], ['insights', 'Insights'], null,
-    ['sources', 'Sources'], ['tasks', 'Tasks'], ['model', 'Data model'], ['settings', 'Settings'],
+    ['sources', 'Sources'], ['tasks', 'Tasks'], ['teams', 'Teams'], ['model', 'Data model'], ['settings', 'Settings'],
   ];
   function renderNav(active) {
     const myOpen = db.tasks.filter((t) => t.status === 'Open' && t.assignee === db.currentUser).length;
@@ -639,6 +671,7 @@
       case 'policies': html = vPolicies(); break;
       case 'insights': html = vInsights(); break;
       case 'tasks': html = vTasks(q); break;
+      case 'teams': html = parts[1] ? vTeam(parts[1]) : vTeams(); break;
       case 'settings': html = vSettings(); break;
       case 'model': html = vModel(q); break;
       case 'sources': html = vSources(); break;
@@ -731,13 +764,15 @@
 
   /* ---------------- views: catalog ---------------- */
   let cat = {};
-  const CAT_KEYS = ['q', 'type', 'status', 'domain', 'cls', 'tier', 'cert', 'sort'];
+  const CAT_KEYS = ['q', 'type', 'status', 'domain', 'cls', 'tier', 'cert', 'team', 'sort'];
+  const CAT_FACETS = ['type', 'status', 'domain', 'cls', 'tier', 'cert', 'team'];
   function vCatalog(q) {
     cat = {}; CAT_KEYS.forEach((k) => (cat[k] = q.get(k) || ''));
+    BULK.limit = 100;
     return `<div class="page-head"><div><h1>Catalog</h1><p class="sub">Every governed asset — business, technical and analytical — in one place.</p></div>
       <div class="actions"><button class="btn" data-act="export-csv">${ic('download')} Export CSV</button><button class="btn primary" data-act="new-asset">${ic('plus')} New asset</button></div></div>
       <div class="cat-search">${ic('search')}<input id="catq" value="${esc(cat.q)}" placeholder="Search text, or filter with type:table tier:1 owner:marcus cls:pii cert:yes…"></div>
-      <div class="faint small search-tip">Field filters: ${['type:', 'tier:', 'owner:', 'steward:', 'cls:', 'status:', 'domain:', 'cert:', 'product:'].map((k) => `<code>${k}</code>`).join(' ')} — combine them with free text, e.g. <code>revenue tier:1 cert:yes</code>.</div>
+      <div class="faint small search-tip">Field filters: ${['type:', 'tier:', 'owner:', 'steward:', 'team:', 'cls:', 'status:', 'domain:', 'cert:', 'product:'].map((k) => `<code>${k}</code>`).join(' ')} — combine them with free text, e.g. <code>revenue tier:1 cert:yes</code>.</div>
       <div id="cat-body" class="cat-layout"></div>`;
   }
   function matchText(a, t) {
@@ -749,6 +784,7 @@
     if (key === 'domain') return a.domainId === v;
     if (key === 'tier') return String(a.tier || '') === v;
     if (key === 'cert') return (v === 'yes') === !!a.certified;
+    if (key === 'team') return a.ownerTeam === v;
     return a[key] === v;
   }
   const CATRANK = { q: null, rank: null };
@@ -765,7 +801,7 @@
     const rk = cat.q ? catRank() : null, pq = cat.q ? parseQuery(cat.q) : null;
     return db.assets.filter((a) => {
       if (cat.q && !((!pq.text || matchText(a, pq.text) || (rk && rk.has(a.id))) && pq.filters.every(([k, v]) => tokenMatch(a, k, v)))) return false;
-      return ['type', 'status', 'domain', 'cls', 'tier', 'cert'].every((k) => k === skip || !cat[k] || facetMatch(a, k, cat[k]));
+      return CAT_FACETS.every((k) => k === skip || !cat[k] || facetMatch(a, k, cat[k]));
     });
   }
   function catHash(ch) {
@@ -784,25 +820,35 @@
     return `<div class="facet-g"><h4>${title}</h4>${rows || '<div class="faint small" style="padding:0 8px">None</div>'}</div>`;
   }
   const SORTS = { relevance: ['Best match', (a, b) => rankOf(a) - rankOf(b) || byName(a, b)], name: ['Name', byName], updated: ['Recently updated', (a, b) => b.updatedAt.localeCompare(a.updatedAt)], popular: ['Most popular', (a, b) => popularity(b) - popularity(a) || byName(a, b)], quality: ['Lowest quality', (a, b) => (score(a.id) ?? 999) - (score(b.id) ?? 999)], tier: ['Criticality', (a, b) => (a.tier || 9) - (b.tier || 9) || byName(a, b)] };
-  function renderCat() {
-    const body = $('#cat-body'); if (!body) return;
+  function catSorted() {
     const hasText = API.on && !!parseQuery(cat.q).text;
     const sortKey = SORTS[cat.sort] && (cat.sort !== 'relevance' || hasText) ? cat.sort : hasText ? 'relevance' : 'name';
-    const sort = SORTS[sortKey];
-    const list = catFiltered().sort(sort[1]);
-    const active = ['type', 'status', 'domain', 'cls', 'tier', 'cert'].some((k) => cat[k]);
-    body.innerHTML = `<aside class="facets">${active ? `<a class="clear" href="${catHash({ type: '', status: '', domain: '', cls: '', tier: '', cert: '' })}">✕ Clear filters</a>` : ''}
+    return { list: catFiltered().sort(SORTS[sortKey][1]), sortKey, hasText };
+  }
+  function renderCat() {
+    const body = $('#cat-body'); if (!body) return;
+    bulkPrune();
+    const { list, sortKey, hasText } = catSorted();
+    const shown = list.slice(0, BULK.limit), editing = can('editor');
+    const active = CAT_FACETS.some((k) => cat[k]);
+    const allShown = shown.length > 0 && shown.every((a) => BULK.sel.has(a.id));
+    body.innerHTML = `<aside class="facets">${active ? `<a class="clear" href="${catHash(Object.fromEntries(CAT_FACETS.map((k) => [k, ''])))}">✕ Clear filters</a>` : ''}
       ${facet('Asset type', 'type', Object.keys(TYPE_META).map((t) => [t, t]))}
       ${facet('Criticality', 'tier', Object.entries(TIERS).map(([k, v]) => [k, `Tier ${k} · ${v}`]))}
       ${facet('Certification', 'cert', [['yes', 'Certified'], ['no', 'Not certified']])}
       ${facet('Status', 'status', STATUSES.map((s) => [s, s]))}
       ${facet('Domain', 'domain', db.domains.map((d) => [d.id, d.name]))}
+      ${(db.teams || []).length ? facet('Team', 'team', db.teams.map((t) => [t.id, t.name])) : ''}
       ${facet('Classification', 'cls', CLASSIFICATIONS.map((c) => [c, c]))}</aside>
       <section class="card flush"><div class="card-h pad"><h2>${list.length} asset${list.length === 1 ? '' : 's'}</h2><label class="faint small" style="display:flex;gap:6px;align-items:center">Sort <select class="inp sm" id="cat-sort">${opts(Object.entries(SORTS).filter(([k]) => k !== 'relevance' || hasText).map(([k, v]) => [k, v[0]]), sortKey)}</select></label></div>
-      ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Domain</th><th>Tier</th><th>Status</th><th>Steward</th><th class="r">Quality</th></tr></thead><tbody>${list.map((a) => {
+      ${editing ? bulkBanner(list, shown) : ''}
+      ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr>${editing ? `<th class="sel"><input type="checkbox" id="bulkPage" data-act-change="bulk-page" aria-label="Select all ${shown.length} shown" ${allShown ? 'checked' : ''}></th>` : ''}<th>Name</th><th>Domain</th><th>Tier</th><th>Status</th><th>Steward</th><th class="r">Quality</th></tr></thead><tbody>${shown.map((a) => {
         const p = parentOf(a.id);
-        return `<tr data-href="#/asset/${a.id}"><td><div class="nm">${typeBadge(a.type)}<div style="min-width:0"><a href="#/asset/${a.id}">${esc(a.name)}</a> ${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}<div class="faint small">${esc(a.type)}${p ? ' · in ' + esc(p.name) : ''}${a.classifications.length ? ' · ' + a.classifications.map(esc).join(', ') : ''}${a.followers.length ? ` · ★ ${a.followers.length}` : ''}</div></div></div></td><td>${esc((D(a.domainId) || {}).name || '—')}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${pill(a.status)}</td><td>${person(a.steward, true)}</td><td class="r">${scoreChip(score(a.id))}</td></tr>`;
-      }).join('')}</tbody></table></div>` : empty('No assets match these filters.')}</section>`;
+        return `<tr data-href="#/asset/${a.id}" class="${BULK.sel.has(a.id) ? 'picked' : ''}">${editing ? `<td class="sel"><input type="checkbox" data-act-change="bulk-toggle" data-id="${a.id}" aria-label="Select ${esc(a.name)}" ${BULK.sel.has(a.id) ? 'checked' : ''}></td>` : ''}<td><div class="nm">${typeBadge(a.type)}<div style="min-width:0"><a href="#/asset/${a.id}">${esc(a.name)}</a> ${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}<div class="faint small">${esc(a.type)}${p ? ' · in ' + esc(p.name) : ''}${a.classifications.length ? ' · ' + a.classifications.map(esc).join(', ') : ''}${a.ownerTeam && T(a.ownerTeam) ? ' · ' + esc(T(a.ownerTeam).name) : ''}${a.followers.length ? ` · ★ ${a.followers.length}` : ''}</div></div></div></td><td>${esc((D(a.domainId) || {}).name || '—')}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${pill(a.status)}</td><td>${person(a.steward, true)}</td><td class="r">${scoreChip(score(a.id))}</td></tr>`;
+      }).join('')}</tbody></table></div>${list.length > shown.length ? `<div class="cat-more"><span class="faint small">Showing ${shown.length} of ${list.length}</span><button class="btn sm" data-act="cat-more">Show ${Math.min(100, list.length - shown.length)} more</button></div>` : ''}` : empty('No assets match these filters.')}</section>
+      ${editing ? bulkBar(list) : ''}`;
+    const pg = $('#bulkPage'); if (pg) pg.indeterminate = !allShown && shown.some((a) => BULK.sel.has(a.id));
+    applyGates(body);
   }
 
   /* ---------------- views: asset ---------------- */
@@ -814,11 +860,12 @@
     if (LINEAGE_TYPES.includes(a.type)) tabs.push(['lineage', 'Lineage']);
     if (a.type === 'Table' || a.type === 'Column') tabs.push(['profile', 'Profile']);
     if (a.type === 'Table') tabs.push(['contract', 'Contract']);
+    if (accessable(a)) tabs.push(['access', `Access<span class="cnt">${accessCount(a)}</span>`]);
     tabs.push(['quality', `Quality<span class="cnt">${rulesFor(id).length}</span>`], ['history', `History<span class="cnt">${a.versions.length}</span>`], ['activity', `Activity<span class="cnt">${a.comments.length}</span>`]);
     if (!tabs.some((t) => t[0] === tab)) tab = 'overview';
     trackView(a.id);
     const openTask = db.tasks.find((t) => t.assetId === a.id && t.status === 'Open' && t.type === 'Approval');
-    const body = { overview: tabOverview, relations: tabRelations, lineage: tabLineage, profile: tabProfile, contract: tabContract, quality: tabQuality, history: tabHistory, activity: tabActivity }[tab](a, q);
+    const body = { overview: tabOverview, relations: tabRelations, lineage: tabLineage, profile: tabProfile, contract: tabContract, access: tabAccess, quality: tabQuality, history: tabHistory, activity: tabActivity }[tab](a, q);
     const following = a.followers.includes(db.currentUser), up = a.votes.up.includes(db.currentUser), down = a.votes.down.includes(db.currentUser);
     const ce = contractEval(a);
     return `
@@ -833,7 +880,7 @@
       <div class="actions">
         <button class="btn ${following ? 'on' : ''}" data-act="follow" data-id="${a.id}" title="${following ? 'Stop following' : 'Follow to see changes on your home page'}">${ic('star')}${following ? 'Following' : 'Follow'}<span class="cnt">${a.followers.length}</span></button>
         <span class="votes"><button class="vbtn ${up ? 'on' : ''}" data-act="vote" data-dir="up" data-id="${a.id}" title="Useful">${ic('up')}${a.votes.up.length}</button><button class="vbtn ${down ? 'on' : ''}" data-act="vote" data-dir="down" data-id="${a.id}" title="Not useful">${ic('down')}${a.votes.down.length}</button></span>
-        ${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${a.id}">Edit</button>
+        ${accessButton(a)}${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${a.id}">Edit</button>
         <details class="menu"><summary class="btn">More ▾</summary><div class="menu-list">
           <button data-act="announce" data-id="${a.id}">Post announcement</button>
           <button data-act="report-issue" data-id="${a.id}">Report incident</button>
@@ -883,6 +930,7 @@
     </div>
     <aside class="card">
       <div class="side-sec"><h4>Responsibilities</h4><div class="row"><span class="faint small" style="width:64px">Owner</span>${person(a.owner, true)}</div><div class="row"><span class="faint small" style="width:64px">Steward</span>${person(a.steward, true)}</div>
+        ${a.ownerTeam ? `<div class="row"><span class="faint small" style="width:64px">Team</span>${teamLink(a.ownerTeam)}</div>` : ''}
         ${isBiz(a) ? `<div class="row"><span class="faint small" style="width:64px">Reviewers</span><span style="display:inline-flex;gap:3px;flex-wrap:wrap">${(a.reviewers || []).map((u) => avatar(u, true)).join('') || '<span class="faint small">None</span>'}</span></div>` : ''}</div>
       <div class="side-sec"><h4>Criticality</h4><select class="inp sm" data-act-change="set-tier" data-id="${a.id}">${tierOpts(a.tier || '')}</select></div>
       <div class="side-sec"><h4>Certification</h4>${a.certified ? `<div class="cert-box">${ic('cert')}<div><b>Certified</b><div class="faint small">by ${esc(uname(a.certified.by))} · ${fmtDate(a.certified.at)}</div></div></div>` : `<span class="faint small">${a.status === 'Accepted' ? 'Not certified.' : 'Only accepted assets can be certified.'}</span>`}
@@ -1045,11 +1093,12 @@
       ${rulesTable(rs, rs.some((r) => r.assetId !== a.id))}</section>
       <section class="card"><div class="card-h"><h2>Incidents</h2><button class="btn sm" data-act="report-issue" data-id="${a.id}">+ Report incident</button></div>${incs.length ? incs.map(taskFull).join('') : empty('No incidents on this asset.')}</section>`;
   }
-  const FIELD_LABEL = { name: 'Name', type: 'Type', domainId: 'Domain', description: 'Description', owner: 'Owner', steward: 'Steward', classifications: 'Classification', attrs: 'Attributes', tier: 'Criticality', reviewers: 'Reviewers', status: 'Status', certified: 'Certification', contract: 'Data contract' };
+  const FIELD_LABEL = { name: 'Name', type: 'Type', domainId: 'Domain', description: 'Description', owner: 'Owner', steward: 'Steward', ownerTeam: 'Owning team', classifications: 'Classification', attrs: 'Attributes', tier: 'Criticality', reviewers: 'Reviewers', status: 'Status', certified: 'Certification', contract: 'Data contract' };
   function fmtField(k, v) {
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '—';
     if (k === 'domainId') return (D(v) || {}).name || v;
     if (k === 'owner' || k === 'steward') return uname(v);
+    if (k === 'ownerTeam') return teamName(v);
     if (k === 'reviewers') return v.map(uname).join(', ');
     if (k === 'classifications') return v.join(', ');
     if (k === 'attrs') return Object.entries(v).map(([a, b]) => a + ': ' + b).join('\n');
@@ -1248,7 +1297,7 @@
     const view = q.get('view') || 'mine', st = q.get('status') || 'Open';
     const list = db.tasks.filter((t) => (view === 'all' || t.assignee === db.currentUser) && t.status === st).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const link = (v, s, label) => `<a href="#/tasks?view=${v}&status=${s}" class="${v === view && s === st ? 'on' : ''}">${label}</a>`;
-    return `<div class="page-head"><div><h1>Tasks</h1><p class="sub">Approvals and data incidents routed to the people accountable for them.</p></div>
+    return `<div class="page-head"><div><h1>Tasks</h1><p class="sub">Approvals, access requests and data incidents routed to the people accountable for them.</p></div>
       <div class="actions"><div class="seg">${link('mine', st, 'Assigned to me')}${link('all', st, 'Everyone')}</div><div class="seg">${link(view, 'Open', 'Open')}${link(view, 'Done', 'Completed')}</div></div></div>
       <section class="card">${list.length ? list.map(taskFull).join('') : empty(st === 'Open' ? 'No open tasks here. 🎉' : 'No completed tasks yet.')}</section>`;
   }
@@ -1260,18 +1309,18 @@
       if (isInc) acts = `<select class="inp sm" data-act-change="inc-stage" data-id="${t.id}" title="Stage">${opts(INC_STAGES, t.stage)}</select><select class="inp sm" data-act-change="reassign" data-id="${t.id}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select>`;
       else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
       else if (isSug) acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept change</button>`;
-      else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
+      else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
     } else {
       acts = `<span class="pill ${t.resolution === 'Rejected' || t.resolution === 'Declined' ? 'bad' : 'ok'}">${esc(t.resolution || 'Done')}</span>${isInc ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${t.id}">Reopen</button>` : ''}`;
     }
     return `<div class="task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow"><div class="ttl">${esc(t.title)} ${isInc && t.severity ? pill(t.severity, SEV_CLS[t.severity]) : ''}</div>${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}${t.rootCause ? `<div class="note"><b>Root cause:</b> ${esc(t.rootCause)}</div>` : ''}
       ${isSug ? `<div class="diff sugg">${wordDiff(t.from, t.proposed)}</div>` : ''}
-      <div class="faint small" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${a ? alink(a) : ''}<span>Assignee: ${esc(uname(t.assignee))}</span>${dueLabel(t)}<span>Opened ${ago(t.createdAt)}${t.createdBy ? ' by ' + esc(uname(t.createdBy)) : ''}</span>${t.closedAt ? `<span>Closed ${ago(t.closedAt)}</span>` : ''}</div></div>
+      <div class="faint small" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${a ? alink(a) : ''}<span>Assignee: ${esc(uname(t.assignee))}</span>${dueLabel(t)}<span>Opened ${ago(t.createdAt)}${t.createdBy ? ' by ' + esc(uname(t.createdBy)) : ''}</span>${t.closedAt ? `<span>Closed ${ago(t.closedAt)}</span>` : ''}${t.type === 'Access' && a ? `<a href="#/asset/${a.id}/access">See the request</a>` : ''}</div></div>
       <div class="actions">${acts}</div></div>`;
   }
 
   /* ================= server mode: shared workspace, sign-in, roles ================= */
-  const SYNC_COLLS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity', 'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows'];
+  const SYNC_COLLS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity', 'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows', 'teams', 'access'];
   const NO_DELETE = new Set(['activity', 'notifications', 'snapshots']);
   const RANK = { viewer: 0, editor: 1, steward: 2, admin: 3 };
   const ROLE_HELP = {
@@ -1323,10 +1372,11 @@
     if (!API.dirty) return;
     API.dirty = false;
     const { changes, base, next } = computeDiff();
-    if (!Object.keys(changes).length) { setSaved('All changes saved'); return; }
+    if (!Object.keys(changes).length) { API.lastSyncOk = true; setSaved('All changes saved'); return; }
     try {
       const res = await api('POST', '/api/sync', { changes, baseRevs: base });
       API.shadow = next;
+      API.lastSyncOk = !(res.conflicts || []).length;
       const skip = new Set((res.conflicts || []).map((x) => x.coll + '|' + x.id));
       Object.entries(changes).forEach(([c, ch]) => ch.upsert.forEach((x) => { if (!skip.has(c + '|' + x.id)) (API.revs[c] = API.revs[c] || {})[x.id] = res.rev; }));
       setSaved('All changes saved');
@@ -1336,6 +1386,7 @@
         await reloadWorkspace();
       }
     } catch (e) {
+      API.lastSyncOk = false;
       if (e.status === 403 || e.status === 400 || e.status === 409) { toast(e.message); await reloadWorkspace(); }
       else if (e.status !== 401) { API.dirty = true; setSaved('Offline — retrying…', 'bad'); setTimeout(runSync, 4000); }
     }
@@ -1395,7 +1446,7 @@
   }
   function applyWorkspace(r) {
     db = migrate(r.workspace);
-    ['announcements', 'products', 'kpis', 'notifications', 'snapshots', 'activity', 'tasks', 'types', 'reltypes', 'workflows'].forEach((k) => { db[k] = db[k] || []; });
+    ['announcements', 'products', 'kpis', 'notifications', 'snapshots', 'activity', 'tasks', 'types', 'reltypes', 'workflows', 'teams', 'access'].forEach((k) => { db[k] = db[k] || []; });
     db.views = db.views || {};
     db.currentUser = API.me.user;
     API.rev = r.rev;
@@ -1415,7 +1466,7 @@
 
   /* ---- start-up ---- */
   async function boot() {
-    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS);
+    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS, TEAM_FORMS, ACCESS_FORMS, BULK_FORMS);
     let me = null;
     try {
       const r = await fetch('/api/me', { credentials: 'same-origin' });
@@ -1512,12 +1563,16 @@
     'src-scan': 'editor', 'src-test': 'editor', 'src-add': 'admin', 'src-edit': 'admin', 'src-del': 'admin', 'src-pipeline': 'steward', 'src-badload': 'steward', 'classify-all': 'steward',
     'model-type': 'admin', 'model-rel': 'admin', 'model-wf': 'admin', 'model-type-del': 'admin', 'model-rel-del': 'admin', 'model-wf-del': 'admin', 'model-wf-toggle': 'admin', 'request-cert': 'editor',
     'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
+    'team-new': 'steward', 'team-edit': 'steward', 'team-del': 'steward', 'team-lead-toggle': 'steward', 'bulk-do': 'editor', 'bulk-toggle': 'editor', 'bulk-page': 'editor', 'bulk-all': 'editor', 'bulk-undo': 'editor',
     'slack-add': 'admin', 'slack-edit': 'admin', 'slack-test': 'admin', 'slack-del': 'admin', 'slack-active': 'admin', 'mail-preview': 'admin',
   };
   function allowed(el) {
     if (!API.on) return true;
     const act = el.dataset.act || el.dataset.actChange;
     if (act === 'edit-contract') { const a = A(el.dataset.id); return can('steward') || !!(a && a.owner === db.currentUser); }
+    if (act === 'team-member-remove' || act === 'team-add-member') return canEditMembers(T(el.dataset.id));
+    if (act === 'access-provision' || act === 'access-revoke') return canManageAccess(A(el.dataset.asset));
+    if (act === 'bulk-do' && el.dataset.op === 'delete') return can('steward');
     if (act === 'inc-sev' || act === 'inc-stage' || act === 'reassign') { const t = db.tasks.find((x) => x.id === el.dataset.id); return can('editor') || !!(t && t.assignee === db.currentUser); }
     const need = ACT_NEED[act];
     return !need || can(need);
@@ -1759,7 +1814,7 @@
     ['mention', 'Mentions'], ['overdue', 'Overdue reminders'], ['outcome', 'Outcomes of my requests'],
     ['comment', 'Comments on things I follow'], ['announcement', 'Announcements on things I follow'], ['schema', 'Schema changes'], ['activity', 'Other activity'],
   ];
-  const ALERT_EVENTS = [['incident', 'Incidents'], ['approval', 'Review requests'], ['outcome', 'Approvals, rejections and certifications'], ['schema', 'Schema changes'], ['announcement', 'Announcements']];
+  const ALERT_EVENTS = [['incident', 'Incidents'], ['approval', 'Review requests'], ['outcome', 'Approvals, rejections and certifications'], ['schema', 'Schema changes'], ['announcement', 'Announcements'], ['access', 'Data access requests and decisions']];
   const ALERT_EVENT_LABEL = Object.fromEntries(ALERT_EVENTS);
   const PREVIEW_NOTE = 'Email is in preview mode: messages are saved, not sent. Set CAIRN_SMTP_HOST to send real email (see docs/DEPLOY.md).';
 
@@ -1926,7 +1981,7 @@
     else if (t.type === 'Issue') acts = `<a class="btn sm" href="#/quality?tab=incidents">Open incident</a>`;
     else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
     else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept</button>`;
-    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
+    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
     else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
     return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
   }
@@ -1937,7 +1992,7 @@
     const a = A(r.asset), f = r.facts || {};
     const seen = new Set();
     const imp = (f.results || f.impacted || f.upstream || []).map((x) => ({ ...x, a: A(x.id) })).filter((x) => x.a && !seen.has(x.id) && seen.add(x.id));
-    const impTitle = f.results ? 'Results' : r.intent === 'changes' ? 'Changed' : f.upstream ? 'Upstream' : r.intent === 'privacy' ? (a ? 'Personal data involved' : 'Needs attention') : r.intent === 'quality' && !a ? 'Failing' : 'Downstream';
+    const impTitle = f.results ? (r.intent === 'access' ? 'Asset' : 'Results') : r.intent === 'changes' ? 'Changed' : f.upstream ? 'Upstream' : r.intent === 'privacy' ? (a ? 'Personal data involved' : 'Needs attention') : r.intent === 'quality' && !a ? 'Failing' : 'Downstream';
     const people = (f.people || []).filter((p) => U(p.id));
     const tasks = (f.tasks || []).map((id) => db.tasks.find((t) => t.id === id)).filter(Boolean);
     return `<section class="ask-a">${qline}<div class="ask-body">
@@ -2124,6 +2179,7 @@
     return `<div class="page-head"><div><h1>Settings</h1><p class="sub">People, roles and workspace data.</p></div></div>
       <section class="card" style="margin-bottom:16px"><div class="card-h"><h2>Your preferences</h2></div>
         <div class="row"><div class="grow"><b>Start page</b><div class="faint small">What you see when you open Cairn on this device.</div></div><select class="inp sm" data-act-change="start-page">${opts([['home', 'Ask: a single box to ask or search'], ['overview', 'Overview: workspace health and activity']], start)}</select></div>${API.on ? '<div id="alertPrefs"><div class="empty">Loading…</div></div>' : ''}</section>
+      ${myAccessCard()}
       <div class="grid-2" style="margin-top:0">
         <section class="card"><div class="card-h"><h2>People</h2><button class="btn sm" data-act="add-user">+ Add person</button></div>
           ${db.users.map((u) => { const n = db.assets.filter((a) => a.steward === u.id).length, o = db.assets.filter((a) => a.owner === u.id).length; return `<div class="row">${avatar(u.id)}<div class="grow"><div style="font-weight:600">${esc(u.name)}${u.id === db.currentUser ? ' <span class="faint small">(you)</span>' : ''}</div><div class="faint small">${esc(u.role)}</div></div><span class="faint small">Owner of ${o} · Steward of ${n}</span></div>`; }).join('')}</section>
@@ -2168,12 +2224,12 @@
     const wfs = db.workflows || [];
     if (!wfs.length) return `<section class="card">${empty('No workflows yet. Without one, Submit for review sends a single approval to a reviewer, and stewards certify assets directly.')}</section>`;
     return wfs.map((w) => {
-      const live = db.assets.filter((a) => a.workflow && a.workflow.wf === w.id);
+      const live = [...db.assets.filter((a) => a.workflow && a.workflow.wf === w.id), ...(db.access || []).filter((x) => x.workflow && x.workflow.wf === w.id).map((x) => A(x.assetId))].filter(Boolean);
       return `<section class="card wf-card"><div class="card-h"><div><h2 style="margin:0">${esc(w.name)} ${w.active ? '<span class="pill ok">Active</span>' : '<span class="pill grey">Off</span>'}</h2>
-        <div class="faint small">${w.trigger === 'certification' ? 'Starts when someone requests certification' : 'Starts when someone submits an asset for review'} · ${(w.types || []).length ? w.types.map(esc).join(', ') : 'all asset types'}${w.trigger === 'approval' ? ` · if rejected, back to ${esc(w.onReject || 'Rejected')}` : ''}</div></div>
+        <div class="faint small">${{ certification: 'Starts when someone requests certification', access: 'Starts when someone requests access to data' }[w.trigger] || 'Starts when someone submits an asset for review'} · ${(w.types || []).length ? w.types.map(esc).join(', ') : 'all asset types'}${w.trigger === 'approval' ? ` · if rejected, back to ${esc(w.onReject || 'Rejected')}` : ''}</div></div>
         <div class="actions"><button class="btn sm" data-act="model-wf-toggle" data-id="${w.id}">${w.active ? 'Turn off' : 'Turn on'}</button><button class="btn sm" data-act="model-wf" data-id="${w.id}">Edit</button><button class="xbtn" title="Delete workflow" data-act="model-wf-del" data-id="${w.id}">×</button></div></div>
         ${w.description ? `<p class="muted" style="margin:0 0 10px">${esc(w.description)}</p>` : ''}
-        <div class="wf-flow"><span class="wf-node start">${w.trigger === 'certification' ? 'Certification requested' : 'Submitted for review'}</span>${(w.steps || []).map((s, i) => `<span class="wf-arrow">→</span><span class="wf-node"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(assigneeLabel(s.assignee))}${s.mode === 'all' ? ' (all must approve)' : ''}</span>${s.dueDays ? `<span>within ${s.dueDays} day${s.dueDays === 1 ? '' : 's'}</span>` : ''}</span>`).join('')}<span class="wf-arrow">→</span><span class="wf-node end">${w.trigger === 'certification' ? 'Certified' : 'Accepted'}</span></div>
+        <div class="wf-flow"><span class="wf-node start">${{ certification: 'Certification requested', access: 'Access requested' }[w.trigger] || 'Submitted for review'}</span>${(w.steps || []).map((s, i) => `<span class="wf-arrow">→</span><span class="wf-node"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(assigneeLabel(s.assignee))}${s.mode === 'all' ? ' (all must approve)' : ''}</span>${s.onlyIfSensitive ? '<span>only for personal data</span>' : ''}${s.dueDays ? `<span>within ${s.dueDays} day${s.dueDays === 1 ? '' : 's'}</span>` : ''}</span>`).join('')}<span class="wf-arrow">→</span><span class="wf-node end">${{ certification: 'Certified', access: 'Access approved' }[w.trigger] || 'Accepted'}</span></div>
         ${live.length ? `<div class="faint small" style="margin-top:10px">In progress: ${live.map((a) => alink(a)).join(' ')}</div>` : ''}</section>`;
     }).join('');
   }
@@ -2203,11 +2259,13 @@
       ${r.builtin ? '<p class="faint small" style="margin:0">Built-in relation types connect any assets; you can change their wording.</p>' : `<fieldset><legend>From <span class="faint">(none ticked = any type)</span></legend>${typeChecks('from', r.from)}</fieldset><fieldset><legend>To <span class="faint">(none ticked = any type)</span></legend>${typeChecks('to', r.to)}</fieldset>`}
       ${mActions(r.id ? 'Save relation type' : 'Create relation type')}</form>`);
   }
-  function stepRow(s) {
+  function stepRow(s, trigger) {
     s = s || { name: '', assignee: 'steward', mode: 'any', dueDays: 3 };
-    const choices = [...ASSIGNEE_RULES, ...db.users.map((u) => ['user:' + u.id, u.name])];
+    const choices = [...ASSIGNEE_RULES, ...(db.teams || []).map((x) => ['team:' + x.id, 'Team: ' + x.name]), ...db.users.map((u) => ['user:' + u.id, u.name])];
+    if (s.assignee && s.assignee.startsWith('team:') && !choices.some((c) => c[0] === s.assignee)) choices.push([s.assignee, 'Team: (deleted team)']);
     return `<div class="erow srow"><input class="inp" data-k="name" placeholder="Step name, e.g. Legal review" value="${esc(s.name)}"><select class="inp" data-k="assignee">${opts(choices, s.assignee)}</select>
       <select class="inp" data-k="mode">${opts([['any', 'Any one approves'], ['all', 'All must approve']], s.mode)}</select><label class="chk">Due in <input class="inp sm" data-k="dueDays" type="number" min="0" max="90" value="${s.dueDays || ''}" style="width:60px"> days</label>
+      <label class="chk sens-opt" title="Skip this step unless the asset, or a column in it, is classified as personal or sensitive data"${trigger === 'access' ? '' : ' hidden'}><input type="checkbox" data-k="onlyIfSensitive" ${s.onlyIfSensitive ? 'checked' : ''}> Only for personal data</label>
       <span class="erow-btns"><button type="button" class="xbtn" data-act="erow-up" title="Move up">↑</button><button type="button" class="xbtn" data-act="erow-del" title="Remove">×</button></span></div>`;
   }
   function workflowForm(id) {
@@ -2216,7 +2274,7 @@
       <div class="row2"><label>Name<input name="name" required maxlength="60" value="${esc(w.name)}"></label><label>Starts when<select name="trigger">${opts(Object.entries(WF_TRIGGERS), w.trigger)}</select></label></div>
       <label>Description<input name="description" maxlength="240" value="${esc(w.description || '')}"></label>
       <fieldset><legend>Applies to <span class="faint">(none ticked = every asset type)</span></legend>${typeChecks('types', w.types)}</fieldset>
-      <fieldset><legend>Steps, in order</legend><div id="erows">${(w.steps || []).map(stepRow).join('')}</div><button type="button" class="btn sm" data-act="erow-add-step">+ Add a step</button></fieldset>
+      <fieldset><legend>Steps, in order</legend><div id="erows">${(w.steps || []).map((s) => stepRow(s, w.trigger)).join('')}</div><button type="button" class="btn sm" data-act="erow-add-step">+ Add a step</button></fieldset>
       <div class="row2"><label>If rejected, the asset goes back to<select name="onReject">${opts([['Rejected', 'Rejected'], ['Candidate', 'Candidate (so it can be fixed and resubmitted)']], w.onReject || 'Rejected')}</select></label><label class="chk" style="align-self:end"><input type="checkbox" name="active" ${w.active ? 'checked' : ''}> Active</label></div>
       <p class="faint small" style="margin:0">Requests already in progress keep the steps they started with.</p>${mActions(w.id ? 'Save workflow' : 'Create workflow')}</form>`);
   }
@@ -2256,7 +2314,7 @@
     },
     mwf(f) {
       const fd = new FormData(f), id = f.dataset.id, old = (db.workflows || []).find((x) => x.id === id);
-      const steps = rowsOf(f, 'srow').filter((s) => s.name).map((s, i) => ({ id: 's' + (i + 1), name: s.name, assignee: s.assignee, mode: s.mode, dueDays: Math.max(0, Math.min(90, parseInt(s.dueDays, 10) || 0)) }));
+      const steps = rowsOf(f, 'srow').filter((s) => s.name).map((s, i) => ({ id: 's' + (i + 1), name: s.name, assignee: s.assignee, mode: s.mode, dueDays: Math.max(0, Math.min(90, parseInt(s.dueDays, 10) || 0)), ...(s.onlyIfSensitive && fd.get('trigger') === 'access' ? { onlyIfSensitive: true } : {}) }));
       if (!steps.length) { toast('Add at least one step'); return; }
       const w = Object.assign({}, old || { id: uid('wf') }, { name: fd.get('name').trim(), description: fd.get('description').trim(), trigger: fd.get('trigger'), types: fd.getAll('types'), onReject: fd.get('onReject'), active: !!fd.get('active'), steps });
       db.workflows = db.workflows || [];
@@ -2287,17 +2345,450 @@
     },
     'model-wf-toggle': (el) => { const w = db.workflows.find((x) => x.id === el.dataset.id); w.active = !w.active; save(); toast(w.active ? `${w.name} is on` : `${w.name} is off`); render(); },
     'erow-add-attr': () => { $('#erows').insertAdjacentHTML('beforeend', attrRow()); $('#erows .arow:last-child input').focus(); },
-    'erow-add-step': () => { $('#erows').insertAdjacentHTML('beforeend', stepRow()); $('#erows .srow:last-child input').focus(); },
+    'erow-add-step': () => { $('#erows').insertAdjacentHTML('beforeend', stepRow(null, $('#modalCard form').trigger.value)); $('#erows .srow:last-child input').focus(); },
     'erow-del': (el) => el.closest('.erow').remove(),
     'erow-up': (el) => { const r = el.closest('.erow'); if (r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling); },
     'wf-decide': (el) => decideAndSave(db.tasks.find((t) => t.id === el.dataset.id), el.dataset.op === 'approve'),
-    'wf-cancel': (el) => { const a = A(el.dataset.id); if (!confirm(`Withdraw the ${a.workflow.name} request for “${a.name}”?`)) return; cancelRun(a); save(); toast('Request withdrawn'); render(); },
+    'wf-cancel': (el) => {
+      const acc = el.dataset.kind === 'access', h = acc ? (db.access || []).find((x) => x.id === el.dataset.id) : A(el.dataset.id), a = holderAsset(h);
+      if (!h || !h.workflow) { render(); return; }
+      if (!confirm(`Withdraw the ${h.workflow.name} request for “${a.name}”?`)) return;
+      cancelRun(h); save(); toast('Request withdrawn'); render();
+    },
     'request-cert': (el) => {
       const a = A(el.dataset.id), wf = findWorkflow(a, 'certification');
       if (!wf) return;
       startWorkflow(a, wf, 'certification'); log(a, 'requested certification of', wf.name); save();
       toast(`Certification requested — ${wf.steps[0].name} is next`); render();
     },
+  };
+
+  /* ---------------- views: teams ---------------- */
+  // A team is a named group of people. Assets can name one as their owning team, and workflow steps can
+  // route to a team's members (see assigneeLabel and stepAssignees in the workflow engine).
+  function T(id) { return (db.teams || []).find((t) => t.id === id); }
+  function teamName(id) { const t = T(id); return t ? t.name : 'a deleted team'; }
+  const isLead = (t) => !!t && (t.leads || []).includes(db.currentUser);
+  const canEditMembers = (t) => can('steward') || isLead(t);
+  const teamAssets = (t) => db.assets.filter((a) => a.ownerTeam === t.id).sort(byName);
+  const teamTasks = (t) => db.tasks.filter((x) => x.status === 'Open' && x.teamId === t.id);
+  const teamPeopleAll = (t) => [...new Set([...(t.leads || []), ...(t.members || [])])].filter((u) => U(u));
+  const teamLink = (id) => (T(id) ? `<a href="#/teams/${esc(id)}">${esc(T(id).name)}</a>` : '<span class="faint">(deleted team)</span>');
+
+  function vTeams() {
+    const list = (db.teams || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+    return `<div class="page-head"><div><h1>Teams</h1><p class="sub">Groups of people who look after data together. A team can own assets and receive approval steps.</p></div>
+      <div class="actions"><button class="btn primary" data-act="team-new">${ic('plus')} New team</button></div></div>
+      ${list.length ? `<div class="team-grid">${list.map(teamCard).join('')}</div>` : `<section class="card">${empty('No teams yet. A steward can create one, for example “Finance Data”, and name it as the owning team of assets.')}</section>`}`;
+  }
+  function teamCard(t) {
+    const people = teamPeopleAll(t), owned = teamAssets(t).length, open = teamTasks(t).length;
+    return `<a class="card team-card" href="#/teams/${esc(t.id)}"><div class="card-h"><h2>${esc(t.name)}</h2></div>
+      <p class="muted team-desc">${esc(t.description) || '<span class="faint">No description.</span>'}</p>
+      <div class="team-people">${people.slice(0, 8).map((u) => `<span class="team-av${(t.leads || []).includes(u) ? ' lead' : ''}" title="${esc(uname(u))}${(t.leads || []).includes(u) ? ' (lead)' : ''}">${avatar(u)}</span>`).join('')}${people.length > 8 ? `<span class="faint small">+${people.length - 8}</span>` : ''}${people.length ? '' : '<span class="faint small">No members yet</span>'}</div>
+      <div class="team-meta faint small"><span>${(t.leads || []).length ? 'Led by ' + t.leads.map(uname).map(esc).join(', ') : 'No lead'}</span><span>${owned} asset${owned === 1 ? '' : 's'}</span><span>${open} open task${open === 1 ? '' : 's'}</span></div></a>`;
+  }
+  function vTeam(id) {
+    const t = T(id);
+    if (!t) return vNotFound('That team no longer exists.');
+    const assets = teamAssets(t), tasks = teamTasks(t), people = teamPeopleAll(t), steward = can('steward');
+    const addable = db.users.filter((u) => !people.includes(u.id));
+    const row = (u) => {
+      const lead = (t.leads || []).includes(u);
+      return `<div class="row">${person(u, true)}${lead ? '<span class="pill ok">Lead</span>' : ''}<span class="grow"></span>
+        ${steward ? `<button class="btn sm ghost" data-act="team-lead-toggle" data-id="${esc(t.id)}" data-user="${esc(u)}">${lead ? 'Remove as lead' : 'Make lead'}</button>` : ''}
+        ${lead && !steward ? '' : `<button class="xbtn" title="Remove from team" data-act="team-member-remove" data-id="${esc(t.id)}" data-user="${esc(u)}">×</button>`}</div>`;
+    };
+    return `<div class="crumbs"><a href="#/teams">Teams</a> / ${esc(t.name)}</div>
+      <div class="page-head"><div><h1>${esc(t.name)}</h1><p class="sub">${esc(t.description) || 'No description yet.'}</p></div>
+        <div class="actions"><button class="btn" data-act="team-edit" data-id="${esc(t.id)}">Edit</button><button class="btn danger" data-act="team-del" data-id="${esc(t.id)}">Delete</button></div></div>
+      <div class="split"><div class="stack">
+        <section class="card flush"><div class="card-h pad"><h2>Assets this team owns</h2><span class="cnt">${assets.length}</span></div>
+          ${assets.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Status</th><th>Tier</th><th>Owner</th></tr></thead><tbody>${assets.map((a) => `<tr data-href="#/asset/${a.id}"><td>${alink(a)}</td><td>${pill(a.status)}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${person(a.owner, true)}</td></tr>`).join('')}</tbody></table></div>` : empty('This team doesn’t own any assets yet. Choose it as the “Owning team” when you edit an asset.')}</section>
+        <section class="card"><div class="card-h"><h2>Open tasks routed to this team</h2><span class="cnt">${tasks.length}</span></div>
+          ${tasks.length ? tasks.map(taskFull).join('') : empty('Nothing is waiting on this team. Tasks appear here when a workflow step is routed to the team.')}</section>
+      </div>
+      <aside class="card"><div class="side-sec"><h4>People <span class="cnt">${people.length}</span></h4>${people.map(row).join('') || '<span class="faint small">No one yet.</span>'}
+        ${canEditMembers(t) && addable.length ? `<div style="margin-top:10px"><select class="inp sm" data-act-change="team-add-member" data-id="${esc(t.id)}" aria-label="Add a person"><option value="">Add a person…</option>${opts(addable.map((u) => [u.id, `${u.name} · ${u.role}`]))}</select></div>` : ''}
+        <p class="faint small" style="margin:10px 0 0">Leads can add and remove members. Stewards and admins can also change leads.</p></div></aside></div>`;
+  }
+  function teamForm(t) {
+    const isNew = !t;
+    t = t || { name: '', description: '', leads: [db.currentUser], members: [db.currentUser] };
+    const box = (name, sel) => db.users.map((u) => `<label class="chk"><input type="checkbox" name="${name}" value="${u.id}" ${(sel || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('');
+    openModal(`<form data-form="team" data-id="${isNew ? '' : esc(t.id)}" class="mform"><h2>${isNew ? 'New team' : 'Edit team'}</h2>
+      <label>Name<input name="name" required maxlength="80" value="${esc(t.name)}" placeholder="e.g. Finance Data"></label>
+      <label>What does this team look after?<textarea name="description" rows="2" maxlength="300">${esc(t.description)}</textarea></label>
+      <fieldset class="mchoice"><legend>Leads <span class="faint">(can add and remove members)</span></legend>${box('leads', t.leads)}</fieldset>
+      <fieldset class="mchoice"><legend>Members</legend>${box('members', t.members)}</fieldset>
+      ${mActions(isNew ? 'Create team' : 'Save team')}</form>`);
+  }
+  const TEAM_ACTIONS = {
+    'team-new': () => teamForm(null),
+    'team-edit': (el) => teamForm(T(el.dataset.id)),
+    'team-del': (el) => {
+      const t = T(el.dataset.id), owned = teamAssets(t);
+      const used = (db.workflows || []).filter((w) => (w.steps || []).some((s) => s.assignee === 'team:' + t.id));
+      if (!confirm(`Delete the team “${t.name}”?${owned.length ? ` Its ${owned.length} asset${owned.length === 1 ? '' : 's'} will have no owning team.` : ''}${used.length ? ` ${used.map((w) => '“' + w.name + '”').join(' and ')} routes a step to this team; that step will go to the asset’s owner instead.` : ''}`)) return;
+      owned.forEach((a) => { recordVersion(a, [{ field: 'ownerTeam', from: t.id, to: null }]); a.ownerTeam = null; a.updatedAt = now(); });
+      db.teams = db.teams.filter((x) => x !== t);
+      log(null, 'deleted the team', t.name);
+      save(); toast('Team deleted'); go('#/teams');
+    },
+    'team-member-remove': (el) => {
+      const t = T(el.dataset.id), u = el.dataset.user;
+      t.members = (t.members || []).filter((x) => x !== u);
+      if ((t.leads || []).includes(u)) t.leads = t.leads.filter((x) => x !== u);
+      save(); toast(`${uname(u)} removed from ${t.name}`); render();
+    },
+    'team-lead-toggle': (el) => {
+      const t = T(el.dataset.id), u = el.dataset.user, on = !(t.leads || []).includes(u);
+      t.leads = on ? [...(t.leads || []), u] : t.leads.filter((x) => x !== u);
+      if (on && !(t.members || []).includes(u)) t.members = [...(t.members || []), u];
+      save(); toast(on ? `${uname(u)} now leads ${t.name}` : `${uname(u)} no longer leads ${t.name}`); render();
+    },
+  };
+  const TEAM_CHANGE_ACTIONS = {
+    'team-add-member': (sel) => {
+      const t = T(sel.dataset.id), u = sel.value;
+      if (!t || !u) return;
+      t.members = [...(t.members || []), u];
+      save(); toast(`${uname(u)} added to ${t.name}`); render();
+    },
+  };
+  const TEAM_FORMS = {
+    team(f) {
+      const fd = new FormData(f), id = f.dataset.id, name = fd.get('name').trim();
+      if (!name) return;
+      if ((db.teams || []).some((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== id)) { toast('Another team already has that name'); return; }
+      const leads = fd.getAll('leads'), members = [...new Set([...leads, ...fd.getAll('members')])];
+      let t = id && T(id);
+      if (t) Object.assign(t, { name, description: fd.get('description').trim(), leads, members });
+      else { t = { id: uid('tm'), name, description: fd.get('description').trim(), leads, members, createdAt: now() }; db.teams.push(t); log(null, 'created the team', name); }
+      save(); closeModal(); toast(id ? 'Team saved' : `Team “${name}” created`); go('#/teams/' + t.id);
+    },
+  };
+
+  /* ---------------- views: data access requests ---------------- */
+  // Cairn records and routes the decision; the data team still grants the real database permission.
+  // A request lives in db.access and carries its own workflow run (see the workflow engine).
+  const ACCESS_CLS = { Pending: 'info', Approved: 'ok', Denied: 'bad', Withdrawn: 'grey', Revoked: 'bad', Expired: 'muted' };
+  const ACCESS_LEVELS = ['Read', 'Read and export'];
+  const ACCESS_DURATIONS = [[30, '30 days'], [90, '90 days'], [180, '180 days'], [0, 'No end date']];
+  const ACCESS_NOTE = 'Cairn records and routes the decision. Your data team grants the actual database permission.';
+  const FALLBACK_ACCESS_WF = { id: 'builtin_access', name: 'Data access', onReject: '', steps: [{ id: 's1', name: 'Owner approval', assignee: 'owner', mode: 'any', dueDays: 2 }] };
+  const accessable = (a) => !!a && !isBiz(a) && a.type !== 'Policy';
+  const accessOf = (assetId) => (db.access || []).filter((x) => x.assetId === assetId);
+  const accessLive = (x) => x.status === 'Approved' && (!x.expiresAt || new Date(x.expiresAt) > new Date());
+  const accessStatus = (x) => (x.status === 'Approved' && !accessLive(x) ? 'Expired' : x.status);
+  const myGrant = (assetId) => accessOf(assetId).find((x) => x.requester === db.currentUser && accessLive(x));
+  const myPending = (assetId) => accessOf(assetId).find((x) => x.requester === db.currentUser && x.status === 'Pending');
+  const durationText = (x) => (x.durationDays ? `for ${x.durationDays} days` : 'with no end date');
+  const untilText = (x) => (x.expiresAt ? fmtDate(x.expiresAt) : 'No end date');
+  const accessCount = (a) => accessOf(a.id).filter((x) => accessLive(x) || x.status === 'Pending').length;
+  const daysLeft = (x) => Math.ceil((new Date(x.expiresAt) - Date.now()) / 864e5);
+  /* who may record that the database permission was set up, or take access away */
+  const canManageAccess = (a) => !!a && (can('steward') || a.owner === db.currentUser || a.steward === db.currentUser || isLead(T(a.ownerTeam)));
+
+  /* the button or pill in an asset's header */
+  function accessButton(a) {
+    if (!accessable(a)) return '';
+    const g = myGrant(a.id), p = myPending(a.id);
+    if (g) return `<a class="pill ok access-chip" href="#/asset/${esc(a.id)}/access">${g.expiresAt ? 'You have access until ' + fmtDate(g.expiresAt) : 'You have access'}</a>`;
+    if (p) return `<a class="pill info access-chip" href="#/asset/${esc(a.id)}/access">Access requested</a>`;
+    return `<button class="btn" data-act="request-access" data-id="${esc(a.id)}">${ic('access')} Request access</button>`;
+  }
+  function expiryPill(x) {
+    if (!x.expiresAt) return '';
+    const d = daysLeft(x);
+    return d <= 7 ? `<span class="pill ${d <= 2 ? 'bad' : 'warn'}">Ends ${d <= 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'}</span>` : '';
+  }
+  function provisionCell(x, a) {
+    if (x.provisioned) return `${pill('Yes', 'ok')} <span class="faint small">by ${esc(uname(x.provisionedBy))}${x.provisionedAt ? ' · ' + ago(x.provisionedAt) : ''}</span>`;
+    return `${pill('Not yet', 'warn')}${canManageAccess(a) ? ` <button class="btn sm" data-act="access-provision" data-id="${esc(x.id)}" data-asset="${esc(a.id)}">Mark provisioned</button>` : ''}`;
+  }
+  function grantRow(x, a) {
+    return `<tr><td>${person(x.requester, true)}</td><td>${esc(x.level)}</td><td>${esc(untilText(x))} ${expiryPill(x)}</td><td>${provisionCell(x, a)}</td>
+      <td class="r">${canManageAccess(a) ? `<button class="btn sm danger" data-act="access-revoke" data-id="${esc(x.id)}" data-asset="${esc(a.id)}">Revoke</button>` : ''}</td></tr>`;
+  }
+  function pendingCard(x, a) {
+    return `<div class="access-req"><div class="row">${person(x.requester, true)}<span class="grow"></span>${pill('Pending', ACCESS_CLS.Pending)}</div>
+      <div class="faint small">${esc(x.level)} ${esc(durationText(x))} · asked ${ago(x.createdAt)}</div>
+      <p class="desc" style="margin:6px 0">${esc(x.purpose)}</p>${x.note ? `<div class="faint small">${esc(x.note)}</div>` : ''}
+      ${x.workflow ? workflowPanel(x) : x.requester === db.currentUser ? `<button class="btn sm ghost" data-act="access-withdraw" data-id="${esc(x.id)}">Withdraw request</button>` : ''}</div>`;
+  }
+  function pastRow(x) {
+    const st = accessStatus(x), when = x.revokedAt || x.expiredAt || x.decidedAt || x.createdAt;
+    const why = st === 'Revoked' && x.revokeReason ? ` — ${esc(x.revokeReason)}` : '';
+    return `<div class="row">${person(x.requester, true)}<span class="faint small">${esc(x.level)}</span><span class="grow"></span><span class="faint small">${ago(when)}${why}</span>${pill(st, ACCESS_CLS[st])}</div>`;
+  }
+  function tabAccess(a) {
+    const all = accessOf(a.id).slice().sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+    const grants = all.filter(accessLive), pending = all.filter((x) => x.status === 'Pending'), past = all.filter((x) => !accessLive(x) && x.status !== 'Pending').slice(0, 12);
+    return `<div class="notice access-note"><div class="grow">${esc(ACCESS_NOTE)}</div>${accessable(a) && !myGrant(a.id) && !myPending(a.id) ? `<button class="btn sm primary" data-act="request-access" data-id="${esc(a.id)}">Request access</button>` : ''}</div>
+      <section class="card flush"><div class="card-h pad"><h2>Who has access</h2><span class="cnt">${grants.length}</span></div>
+        ${grants.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Person</th><th>Level</th><th>Until</th><th>Database permission set up</th><th></th></tr></thead><tbody>${grants.map((x) => grantRow(x, a)).join('')}</tbody></table></div>` : empty('Nobody has recorded access yet. Cairn tracks requests made through it, not permissions granted elsewhere.')}</section>
+      <section class="card"><div class="card-h"><h2>Pending requests</h2><span class="cnt">${pending.length}</span></div>${pending.length ? pending.map((x) => pendingCard(x, a)).join('') : empty('No requests are waiting.')}</section>
+      ${past.length ? `<section class="card"><div class="card-h"><h2>Earlier requests</h2></div>${past.map(pastRow).join('')}</section>` : ''}`;
+  }
+  /* who a request would go to, step by step, for the person about to send it */
+  function routePreview(a) {
+    const wf = findWorkflow(a, 'access') || FALLBACK_ACCESS_WF, acc = { requester: db.currentUser };
+    return activeSteps({ trigger: 'access', steps: wf.steps }, a).map((i) => wf.steps[i]).map((s) => `${esc(s.name)} (${stepAssignees(s, a, acc).map((u) => esc(uname(u))).join(' or ') || 'nobody yet'})`).join(' → ');
+  }
+  function accessForm(a) {
+    openModal(`<form data-form="access" data-id="${esc(a.id)}" class="mform"><h2>Request access</h2><p class="muted" style="margin:-6px 0 0">To <b>${esc(a.name)}</b></p>
+      <label>What do you need it for?<textarea name="purpose" rows="3" required minlength="10" maxlength="500" placeholder="e.g. Monthly revenue reconciliation for the finance close"></textarea><span class="faint small">At least 10 characters. The people who decide will read this.</span></label>
+      <div class="row2"><label>Access level<select name="level">${opts(ACCESS_LEVELS, 'Read')}</select></label><label>For how long<select name="durationDays">${opts(ACCESS_DURATIONS, 90)}</select></label></div>
+      <label>Anything else? <span class="faint">(optional)</span><input name="note" maxlength="200"></label>
+      <p class="faint small" style="margin:0">Goes to: ${routePreview(a)}.${sensitiveForRun(a) ? ' This data includes personal or sensitive columns.' : ''}<br>${esc(ACCESS_NOTE)}</p>
+      ${mActions('Send request')}</form>`);
+  }
+  function revokeForm(x) {
+    const a = A(x.assetId);
+    openModal(`<form data-form="access-revoke" data-id="${esc(x.id)}" class="mform"><h2>Revoke access</h2><p class="muted" style="margin:-6px 0 0">${esc(uname(x.requester))}’s ${esc(x.level.toLowerCase())} access to <b>${esc(a ? a.name : 'this asset')}</b></p>
+      <label>Why?<textarea name="reason" rows="2" required maxlength="300" placeholder="e.g. The project ended"></textarea></label>
+      <p class="faint small" style="margin:0">${x.provisioned ? 'Remember to remove the database permission as well.' : 'The database permission was not recorded as set up.'}</p>${mActions('Revoke access')}</form>`);
+  }
+  /* "Your data access" on the settings page */
+  function myAccessCard() {
+    const mine = (db.access || []).filter((x) => x.requester === db.currentUser).sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+    return `<section class="card" style="margin-bottom:16px"><div class="card-h"><h2>Your data access</h2><span class="cnt">${mine.length}</span></div>
+      ${mine.length ? mine.map((x) => {
+        const a = A(x.assetId), st = accessStatus(x);
+        const when = st === 'Approved' ? `${x.expiresAt ? 'until ' + fmtDate(x.expiresAt) : 'no end date'} ${expiryPill(x)}` : st === 'Pending' ? `asked ${ago(x.createdAt)}` : ago(x.revokedAt || x.expiredAt || x.decidedAt || x.createdAt);
+        return `<div class="row access-mine">${a ? alink(a) : '<span class="faint">(deleted)</span>'}<span class="faint small">${esc(x.level)}</span><span class="grow"></span>${st === 'Approved' ? `<span class="faint small">${x.provisioned ? 'Set up' : 'Not set up yet'}</span>` : ''}<span class="faint small">${when}</span>${pill(st, ACCESS_CLS[st])}${st === 'Pending' ? `<button class="btn sm ghost" data-act="access-withdraw" data-id="${esc(x.id)}">Withdraw</button>` : ''}</div>`;
+      }).join('') : empty('You haven’t asked for access to anything yet. Open a table, column or report and choose Request access.')}
+      <p class="faint small" style="margin:10px 0 0">${esc(ACCESS_NOTE)}</p></section>`;
+  }
+  const ACCESS_ACTIONS = {
+    'request-access': (el) => { const a = A(el.dataset.id); if (a) accessForm(a); },
+    'access-withdraw': (el) => {
+      const x = (db.access || []).find((y) => y.id === el.dataset.id);
+      if (!x || x.status !== 'Pending') { render(); return; }
+      if (!confirm('Withdraw this access request?')) return;
+      if (x.workflow) cancelRun(x);
+      else { Object.assign(x, { status: 'Withdrawn', decidedAt: now() }); log(A(x.assetId), 'withdrew a request for access to', uname(x.requester)); }
+      save(); toast('Request withdrawn'); render();
+    },
+    'access-provision': (el) => {
+      const x = (db.access || []).find((y) => y.id === el.dataset.id), a = x && A(x.assetId);
+      if (!x || !a) return;
+      Object.assign(x, { provisioned: true, provisionedBy: db.currentUser, provisionedAt: now() });
+      log(a, 'provisioned access to', uname(x.requester));
+      notify([x.requester], `Your access to “${a.name}” is set up`, `#/asset/${a.id}/access`, 'outcome');
+      save(); toast(`Recorded: ${uname(x.requester)}’s access is set up`); render();
+    },
+    'access-revoke': (el) => { const x = (db.access || []).find((y) => y.id === el.dataset.id); if (x) revokeForm(x); },
+  };
+  const ACCESS_FORMS = {
+    access(f) {
+      const fd = new FormData(f), a = A(f.dataset.id), purpose = String(fd.get('purpose') || '').trim();
+      if (!a) return;
+      if (purpose.length < 10) { toast('Say what the access is for, in at least 10 characters'); return; }
+      if (myGrant(a.id) || myPending(a.id)) { closeModal(); toast('You already have access, or a request is waiting'); render(); return; }
+      const wf = findWorkflow(a, 'access') || FALLBACK_ACCESS_WF;
+      const stuck = activeSteps({ trigger: 'access', steps: wf.steps }, a).map((i) => wf.steps[i]).find((s) => !stepAssignees(s, a, { requester: db.currentUser }).length);
+      if (stuck) { toast(`Nobody can approve this request yet: “${stuck.name}” has no one to go to. Ask a steward to set an owner for ${a.name}, then try again.`); return; }
+      const acc = { id: uid('ax'), assetId: a.id, requester: db.currentUser, purpose: purpose.slice(0, 2000), level: ACCESS_LEVELS.includes(fd.get('level')) ? fd.get('level') : 'Read', durationDays: +fd.get('durationDays') || 0,
+        status: 'Pending', createdAt: now(), decidedAt: null, decidedBy: null, expiresAt: null, provisioned: false, provisionedBy: null, provisionedAt: null, workflow: null, lastWorkflow: null, note: String(fd.get('note') || '').trim().slice(0, 2000) };
+      db.access.unshift(acc);
+      startWorkflow(acc, wf, 'access');
+      log(a, 'requested access to', `${acc.level} ${durationText(acc)}`);
+      save(); closeModal(); toast(acc.workflow ? `Request sent — ${acc.workflow.steps[acc.workflow.step].name} is next` : 'Request sent'); go(`#/asset/${a.id}/access`);
+    },
+    'access-revoke'(f) {
+      const x = (db.access || []).find((y) => y.id === f.dataset.id), a = x && A(x.assetId), reason = String(new FormData(f).get('reason') || '').trim();
+      if (!x || !a || !reason) return;
+      Object.assign(x, { status: 'Revoked', revokedAt: now(), revokedBy: db.currentUser, revokeReason: reason });
+      log(a, 'revoked access to', `${uname(x.requester)}: ${reason}`);
+      notify([x.requester], `Your access to “${a.name}” was ended: ${reason}`, `#/asset/${a.id}/access`, 'outcome');
+      save(); closeModal(); toast('Access revoked'); render();
+    },
+  };
+
+  /* ---------------- bulk editing in the catalog ---------------- */
+  // Tick assets in the catalog, then change them all at once. A change is applied in one save: each asset
+  // gets its own version entry, and one activity entry sums the whole thing up. For about ten seconds the
+  // toast offers Undo, which puts the old values back as another versioned change.
+  const BULK = { sel: new Set(), limit: 100, undo: null, undoTimer: null };
+  const UNDO_MS = 10000;
+  const nAssets = (n) => `${n} asset${n === 1 ? '' : 's'}`;
+  const assetMap = () => new Map(db.assets.map((a) => [a.id, a]));
+  function bulkPrune() { const m = assetMap(); BULK.sel.forEach((id) => { if (!m.has(id)) BULK.sel.delete(id); }); }
+  const BULK_MENU = [['owner', 'Set owner'], ['steward', 'Set steward'], ['ownerTeam', 'Set owning team'], ['tier', 'Set tier'], ['cls-add', 'Add classification'], ['cls-remove', 'Remove classification'],
+    ['status', 'Set status'], ['product', 'Add to data product'], ['follow', 'Follow'], ['delete', 'Delete']];
+
+  /* what each action would do to the selected assets, without doing it */
+  function bulkPlan(op, v) {
+    const plan = [], skipped = [], same = [];
+    const m = assetMap();
+    [...BULK.sel].map((id) => m.get(id)).filter(Boolean).forEach((a) => {
+      let set = null, why = '';
+      switch (op) {
+        case 'owner': case 'steward': case 'ownerTeam': if ((a[op] || null) !== (v || null)) set = { [op]: v || null }; break;
+        case 'tier': if ((a.tier || null) !== (v ? +v : null)) set = { tier: v ? +v : null }; break;
+        case 'cls-add': if (!a.classifications.includes(v)) set = { classifications: [...a.classifications, v] }; break;
+        case 'cls-remove': if (a.classifications.includes(v)) set = { classifications: a.classifications.filter((c) => c !== v) }; break;
+        case 'status':
+          if (a.status === v) break;
+          if (a.status === 'Under Review' || a.workflow) why = 'is under review';
+          else if (a.certified && v !== 'Accepted' && !can('steward')) why = 'is certified, so a steward must change it';
+          else { set = { status: v }; if (v !== 'Accepted' && a.certified) set.certified = null; }
+          break;
+        case 'product': if (!(P(v) && P(v).assets.includes(a.id))) set = {}; break;
+        case 'follow': if (!a.followers.includes(db.currentUser)) set = {}; break;
+        case 'delete': set = {}; break;
+        default: break;
+      }
+      if (set) plan.push({ a, set }); else if (why) skipped.push({ a, why }); else same.push(a);
+    });
+    return { plan, skipped, same };
+  }
+  /* the confirmation line, e.g. "Change owner on 23 assets to Tom Okafor" */
+  function bulkSentence(op, v) {
+    const n = nAssets(BULK.sel.size);
+    switch (op) {
+      case 'owner': return `Change owner on ${n} to ${v ? uname(v) : 'nobody'}`;
+      case 'steward': return `Change steward on ${n} to ${v ? uname(v) : 'nobody'}`;
+      case 'ownerTeam': return `Change owning team on ${n} to ${v ? teamName(v) : 'no team'}`;
+      case 'tier': return `Set criticality on ${n} to ${v ? `Tier ${v} · ${TIERS[v]}` : 'not set'}`;
+      case 'cls-add': return `Add the ${v} classification to ${n}`;
+      case 'cls-remove': return `Remove the ${v} classification from ${n}`;
+      case 'status': return `Set status to ${v} on ${n}`;
+      case 'product': return `Add ${n} to the data product ${P(v) ? P(v).name : ''}`;
+      case 'follow': return `Follow ${n}`;
+      default: return `Delete ${n}`;
+    }
+  }
+  function bulkSummary(f) {
+    const v = f.value ? f.value.value : '', { plan, skipped, same } = bulkPlan(f.dataset.op, v);
+    const el = $('#bulkSum', f); if (!el) return;
+    const bits = [`${plan.length} will change`, same.length ? `${same.length} already match` : '', skipped.length ? `${skipped.length} skipped (${[...new Set(skipped.map((s) => s.why))].join('; ')})` : ''].filter(Boolean);
+    el.innerHTML = `<b>${esc(bulkSentence(f.dataset.op, v))}.</b><div class="faint small">${esc(bits.join(' · '))}</div>`;
+    const go = f.querySelector('.btn.primary, .btn.danger-fill'); if (go) go.disabled = !plan.length;
+  }
+  function bulkForm(op) {
+    if (!BULK.sel.size) return;
+    const classes = CLASSIFICATIONS.map((c) => [c, c]);
+    const status = [['Candidate', 'Candidate'], ...(can('steward') ? [['Accepted', 'Accepted']] : []), ['Deprecated', 'Deprecated']];
+    const picker = {
+      owner: () => `<label>Owner<select name="value">${userOpts('', true)}</select></label>`,
+      steward: () => `<label>Steward<select name="value">${userOpts('', true)}</select></label>`,
+      ownerTeam: () => `<label>Owning team<select name="value"><option value="">— No team —</option>${opts((db.teams || []).map((t) => [t.id, t.name]), '')}</select></label>`,
+      tier: () => `<label>Criticality<select name="value">${tierOpts('')}</select></label>`,
+      'cls-add': () => `<label>Classification to add<select name="value">${opts(classes, classes[0][0])}</select></label>`,
+      'cls-remove': () => `<label>Classification to remove<select name="value">${opts(classes, classes[0][0])}</select></label>`,
+      status: () => `<label>Status<select name="value">${opts(status, 'Candidate')}</select></label>${can('steward') ? '<p class="faint small" style="margin:0">Approval workflows normally decide whether an asset is Accepted. Setting it here skips them, so use it for clean-up. Assets already under review are left alone.</p>' : '<p class="faint small" style="margin:0">Only a steward can mark assets Accepted here. Approval workflows normally decide that.</p>'}`,
+      product: () => (db.products.length ? `<label>Data product<select name="value">${opts(db.products.map((p) => [p.id, p.name]), db.products[0].id)}</select></label>` : '<p class="muted">No data products exist yet. Create one from Domains & Products first.</p>'),
+      follow: () => '',
+      delete: () => '<p class="muted" style="margin:0">Their relations, quality rules, incidents, announcements and access requests are removed too. Child assets such as columns are not deleted unless you selected them. This cannot be undone.</p>',
+    }[op]();
+    const title = (BULK_MENU.find((m) => m[0] === op) || [0, 'Edit'])[1];
+    openModal(`<form data-form="bulk" data-op="${op}" class="mform"><h2>${esc(title)} on ${nAssets(BULK.sel.size)}</h2>${picker}
+      <div class="notice small" id="bulkSum"></div>${mActions(op === 'delete' ? 'Delete assets' : 'Apply to ' + nAssets(BULK.sel.size))}</form>`);
+    const f = $('#modalCard form');
+    if (op === 'delete') { const b = f.querySelector('.btn.primary'); b.classList.remove('primary'); b.classList.add('danger-fill'); }
+    if (op === 'product' && !db.products.length) { f.querySelector('.btn.primary').disabled = true; $('#bulkSum', f).remove(); return; }
+    bulkSummary(f);
+  }
+  const bulkLabel = (op, v) => ({ owner: `owner → ${v ? uname(v) : 'nobody'}`, steward: `steward → ${v ? uname(v) : 'nobody'}`, ownerTeam: `owning team → ${v ? teamName(v) : 'none'}`,
+    tier: `criticality → ${v ? `Tier ${v}` : 'not set'}`, 'cls-add': `added classification ${v}`, 'cls-remove': `removed classification ${v}`, status: `status → ${v}`,
+    product: `added to data product ${P(v) ? P(v).name : ''}`, follow: 'followed' }[op] || op);
+  function bulkApply(op, v) {
+    const { plan, skipped } = bulkPlan(op, v);
+    if (!plan.length) { closeModal(); toast('Nothing to change'); return; }
+    const label = bulkLabel(op, v), entries = [], ts = now();
+    if (op === 'delete') {
+      removeAssets(new Set(plan.map((p) => p.a.id)));
+      BULK.sel.clear();
+      log(null, 'bulk deleted', `${nAssets(plan.length)}`);
+      save(); closeModal(); toast(`Deleted ${nAssets(plan.length)}`); renderCat(); return;
+    }
+    plan.forEach(({ a, set }) => {
+      if (op === 'product') { P(v).assets.push(a.id); entries.push({ id: a.id }); return; }
+      if (op === 'follow') { a.followers.push(db.currentUser); entries.push({ id: a.id }); return; }
+      const changes = [], prev = {};
+      Object.entries(set).forEach(([k, val]) => {
+        if (JSON.stringify(a[k] == null ? null : a[k]) === JSON.stringify(val == null ? null : val)) return;
+        changes.push(k === 'certified' ? { field: 'certified', from: 'Certified', to: 'Not certified' } : { field: k, from: a[k] == null ? null : a[k], to: val });
+        prev[k] = a[k] == null ? null : a[k]; a[k] = val;
+      });
+      recordVersion(a, changes, op === 'status' && v === 'Accepted');
+      a.updatedAt = ts;
+      entries.push({ id: a.id, prev, applied: set });
+    });
+    log(null, 'bulk updated', `${nAssets(plan.length)}: ${label}`);
+    save(); closeModal(); renderCat();
+    const undo = { op, v, label, entries, at: Date.now() };
+    const offer = () => {
+      if (API.on && API.lastSyncOk === false) return;  // the server refused or conflicted, so there is nothing to undo
+      undo.at = Date.now(); BULK.undo = undo; clearTimeout(BULK.undoTimer); BULK.undoTimer = setTimeout(() => { BULK.undo = null; }, UNDO_MS);
+      toastUndo(`${nAssets(plan.length)} updated: ${label}${skipped.length ? ` (${skipped.length} skipped)` : ''}`);
+    };
+    if (API.on) runSync().then(offer); else offer();
+  }
+  function bulkUndo() {
+    const u = BULK.undo;
+    if (!u || Date.now() - u.at > UNDO_MS + 500) { toast('It’s too late to undo that'); BULK.undo = null; return; }
+    BULK.undo = null; clearTimeout(BULK.undoTimer);
+    const ts = now(), m = assetMap();
+    let restored = 0;
+    u.entries.forEach((e) => {
+      const a = m.get(e.id); if (!a) return;
+      if (u.op === 'product') { const p = P(u.v); if (p && p.assets.includes(e.id)) { p.assets = p.assets.filter((x) => x !== e.id); restored++; } return; }
+      if (u.op === 'follow') { if (a.followers.includes(db.currentUser)) { a.followers = a.followers.filter((x) => x !== db.currentUser); restored++; } return; }
+      const changes = [];
+      Object.keys(e.prev).forEach((k) => {  // only put back what is still as the bulk change left it
+        if (JSON.stringify(a[k] == null ? null : a[k]) !== JSON.stringify(e.applied[k] == null ? null : e.applied[k])) return;
+        changes.push(k === 'certified' ? { field: 'certified', from: 'Not certified', to: 'Certified' } : { field: k, from: a[k] == null ? null : a[k], to: e.prev[k] });
+        a[k] = e.prev[k];
+      });
+      if (changes.length) { recordVersion(a, changes); a.updatedAt = ts; restored++; }
+    });
+    if (!restored) { toast('Nothing to undo: those assets have changed since'); return; }
+    log(null, 'bulk updated', `Undid: ${u.label}`);
+    save(); toast(`Undone on ${nAssets(restored)}`); if ($('#cat-body')) renderCat(); else render();
+  }
+  function toastUndo(msg) {
+    const t = $('#toast'); t.innerHTML = `${esc(msg)} <button class="toast-undo" data-act="bulk-undo">Undo</button>`;
+    t.classList.add('show', 'has-action');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show', 'has-action'), UNDO_MS);
+  }
+  /* the sticky bar under the catalog list */
+  function bulkBar(list) {
+    const n = BULK.sel.size;
+    if (!n) return '';
+    const visible = new Set(list.map((a) => a.id)), hidden = [...BULK.sel].filter((id) => !visible.has(id)).length;
+    return `<div class="bulk-bar" role="region" aria-label="Selected assets"><b>${n} selected</b>${hidden ? `<span class="faint small">${hidden} not shown with these filters</span>` : ''}
+      <button class="btn sm ghost" data-act="bulk-clear">Clear</button><span class="grow"></span>
+      <details class="menu up"><summary class="btn sm primary">Edit selected ▾</summary><div class="menu-list">${BULK_MENU.map(([op, l]) => `<button data-act="bulk-do" data-op="${op}"${op === 'delete' ? ' class="danger"' : ''}>${l}</button>`).join('')}</div></details></div>`;
+  }
+  /* the strip above the list: select everything that matches, or say that everything is selected */
+  function bulkBanner(list, shown) {
+    const n = BULK.sel.size;
+    if (!n || list.length <= shown.length) return '';
+    const allShown = shown.every((a) => BULK.sel.has(a.id)), allMatching = list.every((a) => BULK.sel.has(a.id));
+    if (allMatching) return `<div class="bulk-banner">All ${list.length} matching assets are selected. <button class="linkish" data-act="bulk-clear">Clear selection</button></div>`;
+    return allShown ? `<div class="bulk-banner">The ${shown.length} shown are selected. <button class="linkish" data-act="bulk-all">Select all ${list.length} matching</button></div>` : '';
+  }
+  const BULK_ACTIONS = {
+    'bulk-do': (el) => bulkForm(el.dataset.op),
+    'bulk-clear': () => { BULK.sel.clear(); renderCat(); },
+    'bulk-all': () => { catFiltered().forEach((a) => BULK.sel.add(a.id)); renderCat(); },
+    'bulk-undo': bulkUndo,
+    'cat-more': () => { BULK.limit += 100; renderCat(); },
+  };
+  const BULK_CHANGE_ACTIONS = {
+    'bulk-toggle': (t) => { if (t.checked) BULK.sel.add(t.dataset.id); else BULK.sel.delete(t.dataset.id); renderCat(); const el = $(`#cat-body input[data-id="${t.dataset.id}"]`); if (el) el.focus(); },
+    'bulk-page': (t) => {
+      const shown = catSorted().list.slice(0, BULK.limit);
+      shown.forEach((a) => (t.checked ? BULK.sel.add(a.id) : BULK.sel.delete(a.id)));
+      renderCat(); const el = $('#bulkPage'); if (el) el.focus();
+    },
+  };
+  const BULK_FORMS = {
+    bulk(f) { bulkApply(f.dataset.op, f.value ? f.value.value : ''); },
   };
 
   /* ---------------- forms ---------------- */
@@ -2322,6 +2813,7 @@
       <label>Part of / broader term <span class="faint">(optional)</span><select name="parent"><option value="">— none —</option>${opts(containers.map((x) => [x.id, `${x.type}: ${x.name}`]), parent ? parent.id : '')}</select></label>
       <label>Definition / description<textarea name="description" rows="4">${esc(a.description)}</textarea></label>
       <div class="row2"><label>Owner<select name="owner">${userOpts(a.owner, true)}</select></label><label>Steward<select name="steward">${userOpts(a.steward, true)}</select></label></div>
+      ${(db.teams || []).length || a.ownerTeam ? `<label>Owning team <span class="faint">(optional)</span><select name="ownerTeam"><option value="">— No team —</option>${opts((db.teams || []).map((x) => [x.id, x.name]), a.ownerTeam || '')}</select></label>` : ''}
       <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${u.id}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
       <fieldset><legend>Classification</legend>${CLASSIFICATIONS.map((c) => `<label class="chk"><input type="checkbox" name="cls" value="${c}" ${a.classifications.includes(c) ? 'checked' : ''}> ${c}</label>`).join('')}</fieldset>
       <div class="attr-slot">${attrFieldsHtml(a.type, a.attrs)}</div>
@@ -2417,6 +2909,7 @@
       String(fd.get('attrs') || '').split('\n').forEach((l) => { const i = l.indexOf(':'); if (i > 0 && l.slice(0, i).trim()) attrs[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
       Object.assign(attrs, af.attrs);
       const data = { name: fd.get('name').trim(), type, domainId: fd.get('domainId'), description: fd.get('description').trim(), owner: fd.get('owner') || null, steward: fd.get('steward') || null, classifications: fd.getAll('cls'), attrs, tier: fd.get('tier') ? +fd.get('tier') : null };
+      if (f.elements.ownerTeam) data.ownerTeam = fd.get('ownerTeam') || null;
       if (BIZ.includes(type)) data.reviewers = fd.getAll('reviewers');
       let a;
       if (id) {
@@ -2550,7 +3043,7 @@
         const prev = a.status; a.status = 'Under Review'; a.updatedAt = now();
         recordVersion(a, [{ field: 'status', from: prev, to: 'Under Review' }]);
         startWorkflow(a, wf, 'approval'); log(a, 'submitted for review', wf.name);
-        save(); toast(`Submitted — ${wf.steps[0].name} is next`); render(); return;
+        save(); toast(a.workflow ? `Submitted — ${a.workflow.steps[a.workflow.step].name} is next` : `${a.name} was approved`); render(); return;
       }
     }
     if ((op === 'reopen' || op === 'deprecate') && a.workflow) cancelRun(a);
@@ -2601,17 +3094,30 @@
     });
     save(); toast(`Ran ${db.rules.length} checks${opened ? ` · ${opened} incident${opened > 1 ? 's' : ''} opened` : ''}`); render();
   }
-  function deleteAsset(a) {
-    if (!confirm(`Delete “${a.name}”? Its relations, quality rules, incidents and announcements will also be removed. This cannot be undone.`)) return;
-    const kids = descendants(a.id);
-    const ids = new Set([a.id]);
-    if (kids.length && confirm(`Also delete its ${kids.length} child asset(s)?`)) kids.forEach((k) => ids.add(k.id));
+  /* Remove assets and everything that only exists for them: relations, rules, incidents and tasks, announcements,
+     access requests, and their place in data products. One place, so deleting one asset and deleting a hundred behave alike. */
+  function removeAssets(ids) {
+    // Access records stay: granted access becomes Revoked so scripts can still take the database permission away, and waiting requests are withdrawn.
+    (db.access || []).filter((x) => ids.has(x.assetId)).forEach((x) => {
+      const a = A(x.assetId), ts = now();
+      if (x.status === 'Approved') {
+        Object.assign(x, { status: 'Revoked', revokedAt: ts, revokedBy: db.currentUser, revokeReason: 'Asset deleted' });
+        notify([x.requester, a && a.owner], `${uname(x.requester)}’s access to “${a ? a.name : 'an asset'}” ended because the asset was deleted${x.provisioned ? '. The database permission may need removing' : ''}`, '#/settings', 'outcome');
+      } else if (x.status === 'Pending') Object.assign(x, { status: 'Withdrawn', workflow: null, lastWorkflow: Object.assign({}, x.workflow, { endedAt: ts, outcome: 'Cancelled' }), decidedAt: ts });
+    });
     db.assets = db.assets.filter((x) => !ids.has(x.id));
     db.relations = db.relations.filter((r) => !ids.has(r.source) && !ids.has(r.target));
     db.rules = db.rules.filter((r) => !ids.has(r.assetId));
     db.tasks = db.tasks.filter((t) => !ids.has(t.assetId));
     db.announcements = db.announcements.filter((n) => !ids.has(n.assetId));
     db.products.forEach((p) => (p.assets = p.assets.filter((x) => !ids.has(x))));
+  }
+  function deleteAsset(a) {
+    if (!confirm(`Delete “${a.name}”? Its relations, quality rules, incidents and announcements will also be removed. This cannot be undone.`)) return;
+    const kids = descendants(a.id);
+    const ids = new Set([a.id]);
+    if (kids.length && confirm(`Also delete its ${kids.length} child asset(s)?`)) kids.forEach((k) => ids.add(k.id));
+    removeAssets(ids);
     log(a, 'deleted');
     db.activity[0].assetId = null;
     save(); toast('Asset deleted'); go('#/catalog');
@@ -2656,67 +3162,115 @@
   const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); return i < 0; };
 
-  /* ---------------- workflow engine: multi-step approval and certification ---------------- */
-  // A run is stored on the asset (a.workflow) with a copy of the steps it started with, so editing a
-  // workflow later never changes requests already in flight. Each step opens one task per assignee.
-  const WF_TRIGGERS = { approval: 'Approval — when someone submits an asset for review', certification: 'Certification — when someone requests certification' };
-  const ASSIGNEE_RULES = [['steward', 'The asset’s steward'], ['owner', 'The asset’s owner'], ['reviewers', 'The asset’s reviewers'], ['role:steward', 'Any steward or admin'], ['role:admin', 'Any admin']];
+  /* ---------------- workflow engine: multi-step approval, certification and data access ---------------- */
+  // A run is stored on its holder with a copy of the steps it started with, so editing a workflow
+  // later never changes requests already in flight. Each step opens one task per assignee.
+  // The holder is the asset for approval and certification runs, and the access request itself for
+  // access runs, because many people can ask for access to the same asset at the same time. Tasks of an
+  // access run carry accessId as well as assetId; assignees are always worked out from the asset.
+  const WF_TRIGGERS = { approval: 'Approval — when someone submits an asset for review', certification: 'Certification — when someone requests certification', access: 'Access — when someone requests access to data' };
+  const ASSIGNEE_RULES = [['steward', 'The asset’s steward'], ['owner', 'The asset’s owner'], ['reviewers', 'The asset’s reviewers'], ['owner-team', 'The asset’s owning team'], ['role:steward', 'Any steward or admin'], ['role:admin', 'Any admin']];
   function assigneeLabel(v) {
     if (v && v.startsWith('user:')) return uname(v.slice(5));
+    if (v && v.startsWith('team:')) return 'Team: ' + teamName(v.slice(5));
     return (ASSIGNEE_RULES.find((x) => x[0] === v) || [0, v])[1];
+  }
+  const isAccessItem = (h) => !!h && !!h.requester && !h.type;
+  const holderAsset = (h) => (isAccessItem(h) ? A(h.assetId) : h);
+  const holderOfTask = (t) => (t.accessId ? (db.access || []).find((x) => x.id === t.accessId) : A(t.assetId));
+  /* an asset counts as sensitive here when it, or any column inside it, is classified PII or Sensitive */
+  const sensitiveForRun = (a) => !!a && (sensitive(a) || descendants(a.id).some(sensitive));
+  /* the steps of a run that will run. Only access workflows can skip a step (one for personal data only); at least the first step always runs. */
+  function activeSteps(run, a) {
+    const sens = sensitiveForRun(a);
+    const act = run.steps.map((s, i) => (run.trigger === 'access' && s.onlyIfSensitive && !sens ? -1 : i)).filter((i) => i >= 0);
+    return act.length ? act : [0];
   }
   function findWorkflow(a, trigger) {
     const list = (db.workflows || []).filter((w) => w.active && w.trigger === trigger && (w.steps || []).length && (!(w.types || []).length || w.types.includes(a.type)));
     return list.find((w) => (w.types || []).length) || list[0] || null;  // a workflow for this exact type wins over a catch-all
   }
-  function stepAssignees(step, a) {
+  const teamPeople = (id) => { const t = T(id); return t ? (t.members && t.members.length ? t.members : t.leads || []) : []; };
+  /* the team a step is routed to, if its rule names one */
+  function routeTeam(step, a) {
+    const v = step.assignee || '';
+    if (v.startsWith('team:') && T(v.slice(5))) return v.slice(5);
+    return v === 'owner-team' && a.ownerTeam && T(a.ownerTeam) ? a.ownerTeam : null;
+  }
+  function stepAssignees(step, a, acc) {
     const v = step.assignee || 'owner';
     let list = [];
     if (v === 'reviewers') list = a.reviewers && a.reviewers.length ? a.reviewers : [a.owner];
     else if (v === 'owner') list = [a.owner];
     else if (v === 'steward') list = [a.steward || a.owner];
+    else if (v === 'owner-team') list = a.ownerTeam ? teamPeople(a.ownerTeam) : [];
+    else if (v.startsWith('team:')) list = teamPeople(v.slice(5));
     else if (v.startsWith('role:')) {
       const need = v.slice(5), roles = API.roles || {};
       list = API.on ? db.users.filter((u) => roles[u.id] && RANK[roles[u.id]] >= RANK[need]).map((u) => u.id) : [a.steward || a.owner];
     } else if (v.startsWith('user:')) list = [v.slice(5)];
+    if (v === 'owner-team' && !list.length) list = [a.owner];  // an asset with no owning team goes to its owner
     list = [...new Set(list.filter((u) => u && U(u)))];
+    const requester = acc && acc.requester;
+    if (acc) {  // an access request never goes to its requester; with nobody else on the route it goes to the owner or steward, then any steward or admin
+      let who = list.filter((u) => u !== requester);
+      if (!who.length) who = [a.owner, a.steward].filter((u) => u && U(u) && u !== requester).slice(0, 1);
+      if (!who.length) { const roles = API.roles || {}; who = db.users.filter((u) => u.id !== requester && RANK[roles[u.id]] >= RANK.steward).slice(0, 1).map((u) => u.id); }
+      const fresh = who.filter((u) => u !== db.currentUser);  // and nobody signs off two steps of the same request when someone else can
+      return fresh.length ? fresh : who;
+    }
     const others = list.filter((u) => u !== db.currentUser);  // nobody signs off their own request when someone else can
     return others.length ? others : list.length ? list : [a.owner || db.currentUser];
   }
-  function startWorkflow(a, wf, trigger) {
-    a.workflow = { id: uid('run'), wf: wf.id, name: wf.name, trigger, step: 0, steps: JSON.parse(JSON.stringify(wf.steps)), onReject: wf.onReject || '', startedAt: now(), by: db.currentUser, history: [] };
-    openStep(a);
+  function startWorkflow(h, wf, trigger) {
+    h.workflow = { id: uid('run'), wf: wf.id, name: wf.name, trigger, step: 0, steps: JSON.parse(JSON.stringify(wf.steps)), onReject: wf.onReject || '', startedAt: now(), by: db.currentUser, history: [] };
+    openStep(h);
   }
-  function openStep(a) {
-    const run = a.workflow, step = run.steps[run.step], who = stepAssignees(step, a);
+  function openStep(h) {
+    const acc = isAccessItem(h) ? h : null, a = holderAsset(h), run = h.workflow;
+    const act = activeSteps(run, a);
+    let step = run.steps[run.step];
+    while (step && !act.includes(run.step)) {  // a step for personal data only: skip it when there is none
+      run.history.push({ step: run.step, name: step.name, user: run.by, at: now(), decision: 'Skipped' });
+      run.step++; step = run.steps[run.step];
+    }
+    if (!step) { run.step = run.steps.length - 1; finishRun(h, 'Approved'); return; }
+    const who = stepAssignees(step, a, acc), team = routeTeam(step, a);
+    if (!who.length) { toast(`Nobody can approve “${step.name}” for ${a.name}. Ask a steward to set an owner.`); return; }
     const due = step.dueDays ? new Date(Date.now() + step.dueDays * 864e5).toISOString() : null;
-    who.forEach((u) => db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
-      run: run.id, wfStep: run.step, wfName: run.name, note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : ''}` }));
-    notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id, 'approval');
+    const all = step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : '';
+    who.forEach((u) => db.tasks.unshift(acc
+      ? { id: uid('tk'), type: 'Access', title: `Access request: ${a.name} for ${uname(acc.requester)}`, assetId: a.id, accessId: acc.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
+        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `${step.name}, step ${run.step + 1} of ${run.steps.length}. ${acc.level} access ${durationText(acc)}. Purpose: ${acc.purpose}${all}` }
+      : { id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
+        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${all}` }));
+    if (acc) notify(who, `${uname(acc.requester)} asked for access to “${a.name}”: your ${step.name.toLowerCase()} is needed`, `#/asset/${a.id}/access`, 'approval');
+    else notify(who, `${run.name}: ${uname(run.by)} needs your ${step.name.toLowerCase()} of “${a.name}”`, '#/asset/' + a.id, 'approval');
   }
   const closeTasks = (list, resolution) => list.forEach((x) => Object.assign(x, { status: 'Done', resolution, closedAt: now() }));
   function decideStep(t, approve) {
-    const a = A(t.assetId), run = a && a.workflow;
+    const h = holderOfTask(t), run = h && h.workflow;
     if (!run || run.id !== t.run) { closeTasks([t], 'Cancelled'); return 'stale'; }
-    const step = run.steps[run.step];
+    const a = holderAsset(h), step = run.steps[run.step];
     const open = db.tasks.filter((x) => x.run === run.id && x.wfStep === run.step && x.status === 'Open');
     Object.assign(t, { status: 'Done', resolution: approve ? 'Approved' : 'Rejected', closedAt: now(), decidedBy: db.currentUser });
     run.history.push(Object.assign({ step: run.step, name: step.name, user: db.currentUser, at: now(), decision: approve ? 'Approved' : 'Rejected' }, t.assignee !== db.currentUser ? { onBehalfOf: t.assignee } : {}));
     const rest = open.filter((x) => x !== t);
-    if (!approve) { closeTasks(rest, 'Not needed'); finishRun(a, 'Rejected'); return 'rejected'; }
+    if (!approve) { closeTasks(rest, 'Not needed'); finishRun(h, 'Rejected'); return 'rejected'; }
     if (step.mode === 'all' && rest.length) { log(a, 'approved a step of', `${step.name} (${run.name}), waiting on ${rest.map((x) => uname(x.assignee)).join(', ')}`); return 'waiting'; }
     closeTasks(rest, 'Not needed');
     if (run.step + 1 < run.steps.length) {
       log(a, 'approved a step of', `${step.name} (${run.name})`);
       run.step++;
-      openStep(a);
-      return 'next';
+      openStep(h);
+      return h.workflow ? 'next' : 'done';
     }
-    finishRun(a, 'Approved');
+    finishRun(h, 'Approved');
     return 'done';
   }
-  function finishRun(a, outcome) {
-    const run = a.workflow, changes = [];
+  function finishRun(h, outcome) {
+    if (isAccessItem(h)) { finishAccess(h, outcome); return; }
+    const a = h, run = a.workflow, changes = [];
     if (run.trigger === 'approval') {
       const prev = a.status, next = outcome === 'Approved' ? 'Accepted' : outcome === 'Cancelled' ? 'Candidate' : run.onReject || 'Rejected';
       a.status = next;
@@ -2735,41 +3289,69 @@
     log(a, what, run.name);
     if (outcome !== 'Cancelled') notify([run.by, a.owner, ...a.followers], `“${a.name}” was ${run.trigger === 'certification' ? (outcome === 'Approved' ? 'certified' : 'not certified') : outcome.toLowerCase()} — ${run.name}`, '#/asset/' + a.id, 'outcome');
   }
-  function cancelRun(a) {
-    const run = a.workflow;
+  /* the end of an access run: the request itself records the decision */
+  function finishAccess(acc, outcome) {
+    const run = acc.workflow, a = A(acc.assetId), ts = now();
+    acc.lastWorkflow = Object.assign({}, run, { endedAt: ts, outcome });
+    acc.workflow = null;
+    if (outcome === 'Approved') Object.assign(acc, { status: 'Approved', decidedAt: ts, decidedBy: db.currentUser, expiresAt: acc.durationDays ? new Date(Date.now() + acc.durationDays * 864e5).toISOString() : null });
+    else if (outcome === 'Rejected') Object.assign(acc, { status: 'Denied', decidedAt: ts, decidedBy: db.currentUser });
+    else Object.assign(acc, { status: 'Withdrawn', decidedAt: ts });
+    log(a, outcome === 'Approved' ? 'granted access to' : outcome === 'Rejected' ? 'denied access to' : 'withdrew a request for access to', `${uname(acc.requester)} · ${acc.level}`);
+    const href = `#/asset/${a.id}/access`;
+    if (outcome === 'Approved') notify([acc.requester], `Your access to “${a.name}” was approved (${acc.level}${acc.expiresAt ? ', until ' + fmtDate(acc.expiresAt) : ''}). Your data team still has to set up the database permission.`, href, 'outcome');
+    else if (outcome === 'Rejected') notify([acc.requester], `Your request for access to “${a.name}” was denied by ${me().name}`, href, 'outcome');
+  }
+  function cancelRun(h) {
+    const run = h.workflow;
     closeTasks(db.tasks.filter((x) => x.run === run.id && x.status === 'Open'), 'Cancelled');
     run.history.push({ step: run.step, name: run.steps[run.step].name, user: db.currentUser, at: now(), decision: 'Cancelled' });
-    finishRun(a, 'Cancelled');
+    finishRun(h, 'Cancelled');
   }
-  const canCancelRun = (a) => a.workflow && (a.workflow.by === db.currentUser || can('admin'));
-  const myRunTask = (a) => a.workflow && db.tasks.find((t) => t.run === a.workflow.id && t.wfStep === a.workflow.step && t.status === 'Open' && (t.assignee === db.currentUser || (API.on && can('admin'))));
+  const canCancelRun = (h) => h.workflow && (h.workflow.by === db.currentUser || can('admin'));
+  const myRunTask = (h) => h.workflow && db.tasks.find((t) => t.run === h.workflow.id && t.wfStep === h.workflow.step && t.status === 'Open' && (t.assignee === db.currentUser || (API.on && can('admin'))));
   function dueLabel(t) {
     if (!t.dueAt || t.status !== 'Open') return '';
     const days = Math.ceil((new Date(t.dueAt) - Date.now()) / 864e5);
     return days < 0 ? `<span class="pill bad">Overdue ${-days}d</span>` : `<span class="pill ${days <= 1 ? 'warn' : 'grey'}">Due ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in ' + days + 'd'}</span>`;
   }
-  /* the workflow banner on an asset page */
-  function workflowPanel(a) {
-    const run = a.workflow;
+  /* one line of a run's history */
+  const historyLine = (h) => (h.decision === 'Skipped' ? `${esc(h.name)}: skipped, no personal data` : `${esc(h.name)}: ${esc(h.decision.toLowerCase())} by ${esc(uname(h.user))}${h.onBehalfOf ? ` for ${esc(uname(h.onBehalfOf))}` : ''} · ${ago(h.at)}`);
+  /* the workflow banner on an asset page, or on one access request */
+  function workflowPanel(h) {
+    const run = h.workflow;
     if (!run) return '';
+    const acc = isAccessItem(h);
     const open = db.tasks.filter((t) => t.run === run.id && t.wfStep === run.step && t.status === 'Open');
-    const mine = myRunTask(a);
+    const mine = myRunTask(h);
     return `<div class="wf-banner"><div class="grow"><div><b>${esc(run.name)}</b> · step ${run.step + 1} of ${run.steps.length}: ${esc(run.steps[run.step].name)} — waiting on ${open.map((t) => esc(uname(t.assignee))).join(run.steps[run.step].mode === 'all' ? ' and ' : ' or ') || 'nobody'} ${open[0] ? dueLabel(open[0]) : ''}</div>
       <div class="stages wf-stages">${run.steps.map((s, i) => `<span class="${i < run.step ? 'done' : i === run.step ? 'on' : ''}" title="${esc(assigneeLabel(s.assignee))}">${esc(s.name)}</span>`).join('')}</div></div>
-      <div class="actions">${mine ? `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${mine.id}">Reject</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${mine.id}">Approve step</button>` : ''}${canCancelRun(a) ? `<button class="btn sm ghost" data-act="wf-cancel" data-id="${a.id}">Withdraw request</button>` : ''}</div></div>`;
+      <div class="actions">${mine ? `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${esc(mine.id)}">${acc ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${esc(mine.id)}">Approve step</button>` : ''}${canCancelRun(h) ? `<button class="btn sm ghost" data-act="wf-cancel" data-id="${esc(h.id)}" data-kind="${acc ? 'access' : 'asset'}">Withdraw request</button>` : ''}</div></div>`;
   }
   function workflowHistoryHtml(a) {
     const runs = [a.workflow, a.lastWorkflow].filter(Boolean);
     if (!runs.length) return '';
     return runs.map((r) => `<div class="side-sec"><h4>${r === a.workflow ? 'Workflow in progress' : 'Last workflow'}</h4><div class="small"><b>${esc(r.name)}</b>${r.outcome ? ` · ${pill(r.outcome, r.outcome === 'Approved' ? 'ok' : r.outcome === 'Rejected' ? 'bad' : 'grey')}` : ''}</div>
-      ${(r.history || []).map((h) => `<div class="faint small">${esc(h.name)}: ${esc(h.decision.toLowerCase())} by ${esc(uname(h.user))}${h.onBehalfOf ? ` for ${esc(uname(h.onBehalfOf))}` : ''} · ${ago(h.at)}</div>`).join('')}<div class="faint small">Requested by ${esc(uname(r.by))} · ${ago(r.startedAt)}</div></div>`).join('');
+      ${(r.history || []).map((h) => `<div class="faint small">${historyLine(h)}</div>`).join('')}<div class="faint small">Requested by ${esc(uname(r.by))} · ${ago(r.startedAt)}</div></div>`).join('');
+  }
+  /* the name of the next step that would run, if nobody could be given it */
+  function nextStepBlocked(h) {
+    if (!isAccessItem(h) || !h.workflow) return '';
+    const run = h.workflow, a = holderAsset(h), act = activeSteps(run, a), nxt = act.find((i) => i > run.step);
+    return nxt !== undefined && !stepAssignees(run.steps[nxt], a, h).length ? run.steps[nxt].name : '';
   }
   function decideAndSave(t, approve) {
-    const a = A(t.assetId);
+    const h = holderOfTask(t), a = h && holderAsset(h);
+    if (!h || !a) { closeTasks([t], 'Cancelled'); save(); toast('That request no longer exists'); render(); return; }
     if (!canDecide(t)) { toast(`Only ${uname(t.assignee)} can decide this step`); return; }
+    const blocked = approve && nextStepBlocked(h);
+    if (blocked) { toast(`Nobody can approve the next step, “${blocked}”. Ask a steward to set an owner or fix the workflow first.`); return; }
     const res = decideStep(t, approve);
     save();
-    toast({ rejected: `Rejected — ${a.name}`, waiting: 'Approved. Waiting on the other approvers.', next: `Approved — moved to “${a.workflow ? a.workflow.steps[a.workflow.step].name : ''}”`, done: `${a.name}: ${a.lastWorkflow && a.lastWorkflow.trigger === 'certification' ? 'certified' : 'accepted'}`, stale: 'That request had already ended' }[res] || 'Done');
+    const acc = isAccessItem(h), next = h.workflow ? h.workflow.steps[h.workflow.step].name : '';
+    toast((acc
+      ? { rejected: `Denied — ${a.name}`, waiting: 'Approved. Waiting on the other approvers.', next: `Approved — moved to “${next}”`, done: `Access approved — ${a.name}`, stale: 'That request had already ended' }
+      : { rejected: `Rejected — ${a.name}`, waiting: 'Approved. Waiting on the other approvers.', next: `Approved — moved to “${next}”`, done: `${a.name}: ${a.lastWorkflow && a.lastWorkflow.trigger === 'certification' ? 'certified' : 'accepted'}`, stale: 'That request had already ended' })[res] || 'Done');
     render();
   }
 
@@ -2862,6 +3444,9 @@
     },
     ...SERVER_ACTIONS,
     ...MODEL_ACTIONS,
+    ...TEAM_ACTIONS,
+    ...ACCESS_ACTIONS,
+    ...BULK_ACTIONS,
   };
   const CHANGE_ACTIONS = {
     reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
@@ -2875,6 +3460,8 @@
     'start-page': (t) => { try { localStorage.setItem('cairn-start', t.value); } catch (e) { /* storage unavailable */ } toast(t.value === 'overview' ? 'Cairn will open on the Overview' : 'Cairn will open on Ask'); },
     'lin-depth': (t) => { const { q } = parseHash(); q.set(t.dataset.k, t.value); go(t.dataset.base + '?' + q.toString()); },
     ...SERVER_CHANGE_ACTIONS,
+    ...TEAM_CHANGE_ACTIONS,
+    ...BULK_CHANGE_ACTIONS,
   };
 
   document.addEventListener('click', (e) => {
@@ -2903,6 +3490,8 @@
     if (t.id === 'userSel') { db.currentUser = t.value; save(); toast(`Now acting as ${me().name}`); render(); }
     else if (t.id === 'lin-sel') go('#/lineage/' + t.value);
     else if (t.id === 'cat-sort') { cat.sort = t.value; history.replaceState(null, '', catHash({})); renderCat(); }
+    else if (t.form && t.form.dataset.form === 'bulk') bulkSummary(t.form);
+    else if (t.name === 'trigger' && t.form && t.form.dataset.form === 'mwf') t.form.querySelectorAll('.sens-opt').forEach((el) => { el.hidden = t.value !== 'access'; });
     else if (t.id === 'gl-dom') { gl.domain = t.value; renderGloss(); }
     else if (t.name === 'type' && t.form && t.form.dataset.form === 'asset') {
       if (!t.form.dataset.id) t.form.domainId.value = suggestDomain(t.value);

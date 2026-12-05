@@ -29,6 +29,8 @@ It runs on Python's standard library and plain JavaScript, so there's nothing to
 - **Contracts and privacy:** data contracts, policies and privacy checks.
 - **Configurable data model:** your own asset types, required details and relation types.
 - **Workflows:** multi-step approval and certification, each step with assignees and due dates.
+- **Teams and access requests:** teams that own assets and receive approval steps, and data access requests routed through an approval workflow, with expiry and a provisioning API.
+- **Bulk editing:** select assets in the catalog and change owner, steward, team, tier, classifications or status at once, with undo.
 - **Ask Cairn:** answers impact, lineage, ownership, quality and privacy questions from the catalog.
 - **Security and access:** sign-in with four roles, SSO (OpenID Connect), HTTPS, an audit log and a public REST API with personal tokens.
 
@@ -93,6 +95,9 @@ The server checks the role on every change, and the app hides controls the role 
   - Other people's changes appear within about four seconds.
   - If two people edit the same item at once, the second save is refused rather than silently overwriting the first.
 - **Alerts.** Email and Slack. Each person picks what Cairn emails them and when (immediately or a daily summary), and admins post incidents, review requests and other events to Slack channels. Without a mail server, email is saved to `data/mail-outbox/` for preview. See [docs/DEPLOY.md](docs/DEPLOY.md#alerts-email-and-slack).
+- **Teams** (sidebar → Teams). Teams have members and leads, can own assets, and can receive workflow steps.
+- **Data access requests.** **Request access** on a data asset sends the request through the Data access workflow. Approved grants are listed on the asset's Access tab and expire automatically. Cairn records the decision; your data team grants the database permission (`GET /api/v1/access` lists approved grants for scripts).
+- **Bulk editing.** Editors tick assets in the catalog and use the action bar. Every asset's history records the change, and Undo is offered for 10 seconds.
 - **Search.** Global search uses a full-text index with ranking and prefix matching. It also supports Cairn's field filters, for example `type:table tier:1 cls:pii`.
 - **Sources** (sidebar → Sources). Connectors for SQLite files, folders of CSV files and PostgreSQL. A scan does the following:
   - harvests tables and columns

@@ -3,10 +3,13 @@
 Every route runs as the signed-in account (cookie or API token) and follows the
 same role rules as the app.
 """
+import access
 from store import new_id, now
 
-SUMMARY_KEYS = ('id', 'name', 'type', 'status', 'tier', 'owner', 'steward', 'classifications', 'description', 'updatedAt')
-EDITABLE = {'description', 'owner', 'steward', 'tier', 'classifications', 'attrs'}
+SUMMARY_KEYS = ('id', 'name', 'type', 'status', 'tier', 'owner', 'steward', 'ownerTeam', 'classifications', 'description', 'updatedAt')
+EDITABLE = {'description', 'owner', 'steward', 'ownerTeam', 'tier', 'classifications', 'attrs'}
+BULK_MAX = 500
+BULK_SET = {'owner', 'steward', 'ownerTeam', 'tier', 'classifications_add', 'classifications_remove'}
 TYPES = {'Business Term', 'KPI', 'Policy', 'Code Set', 'Database', 'Table', 'Column', 'Report'}
 
 
@@ -36,7 +39,8 @@ def handle(store, check_changes, sources, root, acct, verb, parts, q, data):
         return 200, {'name': 'Cairn API', 'version': 1, 'docs': 'docs/API.md',
                      'routes': ['GET /api/v1/assets', 'GET /api/v1/assets/{id}', 'POST /api/v1/assets', 'POST /api/v1/assets/{id}',
                                 'GET /api/v1/assets/{id}/lineage', 'GET /api/v1/search', 'GET /api/v1/quality/rules', 'POST /api/v1/quality/run',
-                                'GET /api/v1/incidents', 'GET /api/v1/glossary']}
+                                'GET /api/v1/incidents', 'GET /api/v1/glossary', 'POST /api/v1/assets/bulk',
+                                'GET /api/v1/access', 'POST /api/v1/access/{id}']}
     ws = store.collections(['assets', 'domains', 'relations', 'rules', 'tasks'])
     assets = {a['id']: a for a in ws['assets']}
     domains = {d['id']: d['name'] for d in ws['domains']}
@@ -72,8 +76,14 @@ def handle(store, check_changes, sources, root, acct, verb, parts, q, data):
             return 200, res
         raise APIError(404, 'Unknown quality route')
 
+    if head == 'access':
+        return access_routes(store, check_changes, acct, verb, parts, q, data)
+
     if head != 'assets':
         raise APIError(404, 'Unknown API route')
+
+    if parts == ['assets', 'bulk'] and verb == 'POST':
+        return bulk_update(store, check_changes, acct, assets, data)
 
     # /assets
     if len(parts) == 1 and verb == 'GET':
@@ -126,30 +136,37 @@ def handle(store, check_changes, sources, root, acct, verb, parts, q, data):
         bad = set(data) - EDITABLE
         if bad:
             raise APIError(400, f'These fields can’t be changed through the API: {", ".join(sorted(bad))}. Editable: {", ".join(sorted(EDITABLE))}.')
-        new = dict(a)
-        changes = []
         for k, v in data.items():
             if k == 'tier' and v not in (None, 1, 2, 3, 4):
                 raise APIError(400, 'tier must be 1, 2, 3, 4 or null')
             if k == 'classifications' and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
                 raise APIError(400, 'classifications must be a list of strings')
-            if k == 'attrs':
-                if not isinstance(v, dict):
-                    raise APIError(400, 'attrs must be an object')
-                v = dict(a.get('attrs') or {}, **{str(x): str(y) for x, y in v.items()})
-            if new.get(k) != v:
-                changes.append({'field': k, 'from': new.get(k), 'to': v})
-                new[k] = v
-        if not changes:
-            return 200, {'asset': a, 'changed': []}
-        new['updatedAt'] = now()
-        _bump(new, me, changes)
-        with store.db() as c:
-            cur = {'assets': store.item_revs(c, 'assets', [a['id']])}
-        check_changes(acct, {'assets': {'upsert': [new]}}, cur)
-        store.write({'assets': {'upsert': [new]}, 'activity': {'upsert': [{'id': new_id('ev'), 'at': new['updatedAt'], 'user': me, 'assetId': a['id'],
-                     'assetName': a['name'], 'verb': 'edited', 'detail': 'via the API: ' + ', '.join(c['field'] for c in changes)}]}}, me)
-        return 200, {'asset': new, 'changed': [c['field'] for c in changes]}
+            if k == 'ownerTeam' and v is not None and not store.get('teams', v):
+                raise APIError(400, 'ownerTeam must be the id of an existing team, or null')
+            if k == 'attrs' and not isinstance(v, dict):
+                raise APIError(400, 'attrs must be an object')
+        with store.client_write():
+            with store.lock, store.db() as c:  # read, check and write as one step, so a change made in between is not overwritten
+                fresh = (store.item_revs(c, 'assets', [a['id']]).get(a['id']) or (0, None, None))[1]
+                if not fresh:
+                    raise APIError(404, 'No asset with that id')
+                new, changes = dict(fresh), []
+                for k, v in data.items():
+                    if k == 'attrs':
+                        v = dict(fresh.get('attrs') or {}, **{str(x): str(y) for x, y in v.items()})
+                    if new.get(k) != v:
+                        changes.append({'field': k, 'from': new.get(k), 'to': v})
+                        new[k] = v
+                if not changes:
+                    return 200, {'asset': fresh, 'changed': []}
+                new['updatedAt'] = now()
+                _bump(new, me, changes)
+                batch = {'assets': {'upsert': [new]}, 'activity': {'upsert': [{'id': new_id('ev'), 'at': new['updatedAt'], 'user': me, 'assetId': a['id'],
+                         'assetName': fresh['name'], 'verb': 'edited', 'detail': 'via the API: ' + ', '.join(x['field'] for x in changes)}]}}
+                check_changes(acct, batch, {'assets': store.item_revs(c, 'assets', [a['id']])})
+                store.write(batch, me, c)
+            store.flush_hooks()
+        return 200, {'asset': new, 'changed': [x['field'] for x in changes]}
 
     if len(parts) == 3 and parts[2] == 'lineage' and verb == 'GET':
         direction = q.get('direction', 'both')
@@ -177,4 +194,118 @@ def handle(store, check_changes, sources, root, acct, verb, parts, q, data):
             res['downstream'] = walk('down')
         return 200, res
 
+    raise APIError(404, 'Unknown API route')
+
+
+def bulk_update(store, check_changes, acct, assets, data):
+    """POST /api/v1/assets/bulk: one change applied to many assets, versioned like a single edit. Returns a result per id."""
+    me = acct['user_id']
+    if acct['role'] == 'viewer':
+        raise APIError(403, 'Bulk edits need the Editor role or higher.')
+    ids, change = data.get('ids'), data.get('set')
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise APIError(400, 'ids must be a list of asset ids')
+    if len(ids) > BULK_MAX:
+        raise APIError(400, f'Send at most {BULK_MAX} ids at a time.')
+    if not isinstance(change, dict) or not change:
+        raise APIError(400, f'set must say what to change. Allowed: {", ".join(sorted(BULK_SET))}.')
+    bad = set(change) - BULK_SET
+    if bad:
+        raise APIError(400, f'These fields can’t be changed in bulk: {", ".join(sorted(bad))}. Allowed: {", ".join(sorted(BULK_SET))}.')
+    ws = store.collections(['users', 'teams'])
+    users, teams = {u['id'] for u in ws['users']}, {t['id'] for t in ws['teams']}
+    for k in ('owner', 'steward'):
+        if k in change and change[k] is not None and change[k] not in users:
+            raise APIError(400, f'{k} must be the id of a person in the workspace, or null')
+    if 'ownerTeam' in change and change['ownerTeam'] is not None and change['ownerTeam'] not in teams:
+        raise APIError(400, 'ownerTeam must be the id of an existing team, or null')
+    if 'tier' in change and change['tier'] not in (None, 1, 2, 3, 4):
+        raise APIError(400, 'tier must be 1, 2, 3, 4 or null')
+    for k in ('classifications_add', 'classifications_remove'):
+        if k in change and not (isinstance(change[k], list) and all(isinstance(x, str) for x in change[k])):
+            raise APIError(400, f'{k} must be a list of strings')
+    add, remove = change.get('classifications_add') or [], set(change.get('classifications_remove') or [])
+    with store.client_write():
+        with store.lock, store.db() as c:  # read, check and write as one step, on one connection
+            have = store.item_revs(c, 'assets', list(dict.fromkeys(ids)))
+            results, upsert, fields = [], [], set()
+            ts = now()
+            for aid in dict.fromkeys(ids):
+                a = (have.get(aid) or (0, None, None))[1]
+                if not a:
+                    results.append({'id': aid, 'result': 'not_found'})
+                    continue
+                new, changes = dict(a), []
+                for k in ('owner', 'steward', 'ownerTeam', 'tier'):
+                    if k in change and new.get(k) != change[k]:
+                        changes.append({'field': k, 'from': new.get(k), 'to': change[k]})
+                        new[k] = change[k]
+                if add or remove:
+                    cls = [x for x in (a.get('classifications') or []) if x not in remove]
+                    cls += [x for x in add if x not in cls]
+                    if cls != (a.get('classifications') or []):
+                        changes.append({'field': 'classifications', 'from': a.get('classifications') or [], 'to': cls})
+                        new['classifications'] = cls
+                if not changes:
+                    results.append({'id': aid, 'result': 'unchanged'})
+                    continue
+                new['updatedAt'] = ts
+                _bump(new, me, changes)
+                upsert.append(new)
+                fields.update(x['field'] for x in changes)
+                results.append({'id': aid, 'result': 'updated', 'changed': [x['field'] for x in changes]})
+            if upsert:
+                batch = {'assets': {'upsert': upsert}, 'activity': {'upsert': [{'id': new_id('ev'), 'at': ts, 'user': me, 'assetId': None, 'assetName': '', 'verb': 'bulk updated',
+                         'detail': f'{len(upsert)} asset{"" if len(upsert) == 1 else "s"} via the API: {", ".join(sorted(fields))}'}]}}
+                check_changes(acct, batch, {'assets': have})
+                store.write(batch, me, c)
+        store.flush_hooks()
+    return 200, {'updated': sum(1 for r in results if r['result'] == 'updated'), 'unchanged': sum(1 for r in results if r['result'] == 'unchanged'),
+                 'notFound': sum(1 for r in results if r['result'] == 'not_found'), 'results': results}
+
+
+def access_routes(store, check_changes, acct, verb, parts, q, data):
+    """GET /api/v1/access lists requests for provisioning scripts; POST /api/v1/access/{id} records that access was provisioned."""
+    me = acct['user_id']
+    if len(parts) == 1 and verb == 'GET':
+        if acct['role'] not in ('steward', 'admin'):
+            raise APIError(403, 'Listing access requests needs the Steward role or higher.')
+        ws = store.collections(['access', 'assets', 'users'])
+        assets, users = {a['id']: a for a in ws['assets']}, {u['id']: u for u in ws['users']}
+        lst = ws['access']
+        if q.get('status'):
+            lst = [x for x in lst if (x.get('status') or '').lower() == q['status'].lower()]
+        if q.get('provisioned') in ('true', 'false'):
+            want = q['provisioned'] == 'true'
+            lst = [x for x in lst if bool(x.get('provisioned')) == want]
+        if q.get('asset'):
+            lst = [x for x in lst if x.get('assetId') == q['asset']]
+        lst = sorted(lst, key=lambda x: x.get('createdAt') or '')
+        off, lim = max(0, int(q.get('offset') or 0)), min(max(1, int(q.get('limit') or 100)), 500)
+        return 200, {'total': len(lst), 'offset': off, 'limit': lim, 'access': [access.describe(x, assets, users) for x in lst[off:off + lim]]}
+    if len(parts) == 2 and verb == 'POST':
+        if set(data) - {'provisioned'} or data.get('provisioned') is not True:
+            raise APIError(400, 'Send {"provisioned": true} to record that the database permission has been granted.')
+        ts = now()
+        with store.client_write():
+            with store.lock, store.db() as c:  # read, check and write as one step
+                item = (store.item_revs(c, 'access', [parts[1]]).get(parts[1]) or (0, None, None))[1]
+                if not item:
+                    raise APIError(404, 'No access request with that id')
+                if item.get('status') != 'Approved':
+                    raise APIError(400, 'Only approved access can be marked as provisioned.')
+                changed = not item.get('provisioned')
+                new = dict(item, provisioned=True, provisionedBy=me, provisionedAt=ts) if changed else item
+                if changed:
+                    asset = store.get('assets', item.get('assetId')) or {}
+                    batch = {'access': {'upsert': [new]},
+                             'notifications': {'upsert': [{'id': new_id('nt'), 'user': item['requester'], 'at': ts, 'read': False, 'kind': 'outcome', 'href': f'#/asset/{item.get("assetId")}/access',
+                                                           'text': f'Your access to {asset.get("name") or "an asset"} is set up'}]},
+                             'activity': {'upsert': [{'id': new_id('ev'), 'at': ts, 'user': me, 'assetId': item.get('assetId'), 'assetName': asset.get('name') or '',
+                                                      'verb': 'provisioned access to', 'detail': 'via the API'}]}}
+                    check_changes(acct, batch, {'access': store.item_revs(c, 'access', [item['id']])})
+                    store.write(batch, me, c)
+            store.flush_hooks()
+        ws = store.collections(['assets', 'users'])
+        return 200, {'access': access.describe(new, {a['id']: a for a in ws['assets']}, {u['id']: u for u in ws['users']}), 'changed': changed}
     raise APIError(404, 'Unknown API route')

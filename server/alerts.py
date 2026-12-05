@@ -31,6 +31,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from urllib.parse import urlparse
 
+import access
 from store import ROLES, new_id, now
 
 KINDS = ['approval', 'assignment', 'incident', 'mention', 'overdue', 'outcome', 'comment', 'announcement', 'schema', 'activity']
@@ -40,11 +41,12 @@ KIND_LABEL = {'approval': 'Approvals', 'assignment': 'Assigned to you', 'inciden
               'outcome': 'Outcomes of your requests', 'comment': 'Comments', 'announcement': 'Announcements', 'schema': 'Schema changes',
               'activity': 'Other activity'}
 MODES = ['immediate', 'digest', 'off']
-EVENTS = ['incident', 'approval', 'outcome', 'schema', 'announcement']
+EVENTS = ['incident', 'approval', 'outcome', 'schema', 'announcement', 'access']
 EVENT_LABEL = {'incident': 'Incidents', 'approval': 'Review requests', 'outcome': 'Approvals and certifications', 'schema': 'Schema changes',
-               'announcement': 'Announcements'}
+               'announcement': 'Announcements', 'access': 'Data access requests and decisions'}
 SEVERITY = {'Low': 0, 'Medium': 1, 'High': 2, 'Critical': 3}
 OUTCOME_VERBS = {'approved', 'rejected', 'certified'}
+ACCESS_DECISIONS = {'Approved': 'approved', 'Denied': 'denied'}
 SCHEMA_VERB = 'detected a schema change in'
 BACKOFF_MINUTES = [1, 5, 15, 60]  # delay before retry 2, 3, 4, 5
 MAX_ATTEMPTS = 5
@@ -307,6 +309,14 @@ class Alerts:
         except Exception:
             traceback.print_exc()
 
+    @staticmethod
+    def _parse(s):
+        try:
+            d = datetime.fromisoformat(str(s).replace('Z', '+00:00'))
+        except ValueError:
+            return None
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
     def _fresh(self, changes, new, coll):
         ids = new.get(coll) or set()
         return [x for x in (changes.get(coll) or {}).get('upsert', []) if str(x.get('id')) in ids]
@@ -324,6 +334,13 @@ class Alerts:
                 slack.append(('incident', t))
             elif t.get('type') == 'Approval':
                 slack.append(('approval', t))
+            elif t.get('type') == 'Access':
+                slack.append(('access', t))
+        prev = new.get('access_prev') or {}
+        for x in (changes.get('access') or {}).get('upsert', []):  # a decision is a request that was pending before this write and is decided now
+            before = prev.get(str(x.get('id')))
+            if before and before.get('status') == 'Pending' and x.get('status') in ACCESS_DECISIONS:
+                slack.append(('access', dict(x, decision=ACCESS_DECISIONS[x['status']])))
         for a in self._fresh(changes, new, 'announcements'):
             slack.append(('announcement', a))
         for ev in self._fresh(changes, new, 'activity'):
@@ -409,6 +426,14 @@ class Alerts:
         elif event == 'schema':
             title, detail = f'Schema change detected in {aname or "a source"}', item.get('detail') or ''
             who, href = f'Found by {self.user_name(item.get("user"))}', f'#/asset/{item["assetId"]}' if item.get('assetId') else '#/home'
+        elif event == 'access' and item.get('decision'):
+            who_for = self.user_name(item.get('requester'))
+            title, detail = f'Access to {aname or "an asset"} was {item["decision"]} for {who_for}', f'{item.get("level") or "Read"} · {item.get("purpose") or ""}'
+            who, href = f'By {self.user_name(item.get("decidedBy"))}', f'#/asset/{item["assetId"]}/access' if item.get('assetId') else '#/home'
+        elif event == 'access':
+            title, detail = f'Access requested: {item.get("title") or "Untitled"}', item.get('note') or ''
+            who = f'Waiting on {self.user_name(item.get("assignee"))}'
+            href = f'#/asset/{item["assetId"]}/access' if item.get('assetId') else '#/tasks'
         else:
             title, detail = item.get('title') or 'Announcement', item.get('body') or ''
             who, href = f'Posted by {self.user_name(item.get("by"))}', f'#/asset/{item["assetId"]}' if item.get('assetId') else '#/home'
@@ -437,6 +462,19 @@ class Alerts:
                 it['reportedBy'] = actor
         elif event == 'announcement':
             it['by'] = actor
+        elif event == 'access':
+            # everything a message says about a request comes from the request itself, never from what the browser typed
+            acc = self.store.get('access', item.get('accessId') or item.get('id'))
+            asset = self.store.get('assets', acc.get('assetId')) if acc else None
+            if not acc or not asset:
+                return None
+            it = {'id': item.get('id'), 'assetId': acc['assetId'], 'accessId': acc['id'], 'requester': acc.get('requester'), 'level': acc.get('level'),
+                  'purpose': acc.get('purpose'), 'wfStep': item.get('wfStep')}
+            if item.get('decision'):
+                it.update(decision=item['decision'], decidedBy=acc.get('decidedBy'))
+            else:
+                it.update(title=f'Access request: {asset.get("name")} for {self.user_name(acc.get("requester"))}', note=short(acc.get('purpose'), 200),
+                          assignee=item.get('assignee'))
         return it
 
     def _capture_slack(self, c, events, actor, client):
@@ -455,7 +493,9 @@ class Alerts:
                 if event == 'incident' and SEVERITY.get(item.get('severity') or 'Medium', 1) < SEVERITY.get(d['min_severity'], 0):
                     continue
                 text, payload = self.slack_message(event, item)
-                self.enqueue('slack', d['id'], text, text, None, payload, ref=f'{event}:{item.get("id")}:{d["id"]}', c=c)
+                ref = (f'access:{item.get("accessId")}:step{item.get("wfStep")}:{d["id"]}' if event == 'access' and item.get('accessId') and not item.get('decision')
+                       else f'{event}:{item.get("id")}:{d["id"]}')  # one message per step of a request, however many people hold it
+                self.enqueue('slack', d['id'], text, text, None, payload, ref=ref, c=c)
 
     # ------------------------------------------------------------ destinations
     def _destinations(self, c=None):
@@ -1018,6 +1058,9 @@ class Alerts:
             return {'sent': self.send_digests(force=bool(data.get('force')), today=data.get('today'), hour=data.get('hour'))}
         if what == 'overdue':
             return {'notified': self.overdue_reminders()}
+        if what == 'access':
+            expired, warned = access.tick(self.store, at=self._parse(data.get('at')) if data.get('at') else None)
+            return {'expired': expired, 'warned': warned}
         if what == 'prune':
             return {'deleted': self.prune()}
         raise ValueError('Unknown step')

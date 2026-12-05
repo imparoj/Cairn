@@ -62,8 +62,25 @@ window.CairnDefaults = {
     {"id": "wf_cert", "name": "Certification", "trigger": "certification", "types": [], "active": true, "onReject": "",
      "description": "Anyone can request certification. The steward checks the asset, then the Data Office certifies it.",
      "steps": [{"id": "s1", "name": "Steward check", "assignee": "steward", "mode": "any", "dueDays": 3},
-               {"id": "s2", "name": "Data Office sign-off", "assignee": "role:admin", "mode": "any", "dueDays": 5}]}
+               {"id": "s2", "name": "Data Office sign-off", "assignee": "role:admin", "mode": "any", "dueDays": 5}]},
+    {"id": "wf_access", "name": "Data access", "trigger": "access", "types": [], "active": true, "onReject": "",
+     "description": "The owning team or owner approves. Sensitive data also gets a privacy review.",
+     "steps": [{"id": "s1", "name": "Owner or team approval", "assignee": "owner-team", "mode": "any", "dueDays": 2},
+               {"id": "s2", "name": "Privacy review", "assignee": "role:steward", "mode": "any", "dueDays": 3, "onlyIfSensitive": true}]}
   ],
+  "demoTeams": [
+    {"id": "tm_fin", "name": "Finance Data", "description": "Owns the finance glossary, revenue tables and executive reporting.", "leads": ["u2"], "members": ["u2", "u5"]},
+    {"id": "tm_cust", "name": "Customer Data", "description": "Owns customer records, the CRM database and the customer glossary.", "leads": ["u3"], "members": ["u3", "u4"]},
+    {"id": "tm_priv", "name": "Privacy Office", "description": "Owns privacy and retention policies and reviews access to personal data.", "leads": ["u6"], "members": ["u6", "u1"]},
+    {"id": "tm_plat", "name": "Data Platform", "description": "Runs the warehouse, staging tables and the pipelines that load them.", "leads": ["u4"], "members": ["u4", "u1"]}
+  ],
+  "demoTeamOwners": {
+    "tm_fin": ["t_netrev", "t_gm", "tb_fact", "tb_mart", "c_net", "c_odate", "c_rev", "rp_exec"],
+    "tm_cust": ["db_crm", "tb_cust", "tb_ord", "tb_items", "tb_dimc", "t_customer", "t_active", "t_email", "t_dob", "t_clv", "c_cid", "c_email", "c_name", "c_dob", "c_ckey", "c_ehash", "rp_churn", "k_churn"],
+    "tm_priv": ["p_pii", "p_ret", "p_mask"],
+    "tm_plat": ["db_edw", "tb_stgc", "tb_stgo", "pl_dbt"]
+  },
+  "demoWorkflowPatch": {"wf_access": {"s2": {"assignee": "team:tm_priv"}}},
   "demoAssets": [
     {"id": "pl_dbt", "name": "dbt: warehouse build", "type": "Pipeline", "domainId": "dm_edw", "status": "Accepted", "owner": "u4", "steward": "u4", "tier": 1,
      "description": "Nightly dbt run that builds the staging, analytics and mart tables from the CRM.",

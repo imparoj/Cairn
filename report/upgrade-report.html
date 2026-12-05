@@ -68,7 +68,7 @@
   <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
   <h1>From browser demo to a working governance platform</h1>
   <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
-  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip"><i></i>Loop 7 · email and Slack alerts published</span><span class="chip">Dec 2, 2026</span></div>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip"><i></i>Loop 7 · email and Slack alerts published</span><span class="chip"><i></i>Loop 8 · teams, access and bulk editing published</span><span class="chip">Dec 2, 2026</span></div>
 </div></header>
 
 <div class="wrap"><main>
@@ -313,6 +313,29 @@
       </tbody>
     </table></div>
     <p style="margin:0;color:var(--muted)">130 automated tests pass, 49 of them for alerts. A real mail server and a real Slack workspace weren't available here; both were tested against stand-ins.</p>
+  </div>
+  <div class="loop" id="loop8" style="margin-top:24px">
+    <h3>Loop 8 · Teams, data access requests and bulk editing <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">Built by one agent, reviewed by a second, fixed, then re-verified in the browser.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Capability</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><b>Teams</b></td><td>Teams with members and leads own assets and receive workflow steps. Filter and search by owning team.</td></tr>
+        <tr><td><b>Access requests</b></td><td>Anyone can request access with a purpose, level and duration. Requests go to the owner or owning team, then a privacy review only for personal data. Grants expire, with a reminder 7 days before.</td></tr>
+        <tr><td><b>Provisioning</b></td><td>Cairn records the decision; owners mark grants provisioned or revoke them, and an API lists approved grants for scripts.</td></tr>
+        <tr><td><b>Bulk editing</b></td><td>Select assets in the catalog and change owner, steward, team, tier, classifications or status at once, with a confirmation line, per-asset history and Undo.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Found in review</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><b>Self-approval:</b> the server didn't check who a request was routed to</td><td>The server computes each step's eligible approvers and refuses anyone else; requesters never approve their own</td></tr>
+        <tr><td><b>Skipped review:</b> a first-step approver could approve the whole request</td><td>Only the last step that runs can approve, and the server decides from the asset's classifications whether privacy review runs</td></tr>
+        <tr><td>Approval tasks could be moved between requests</td><td>A task's request, step and assignee are fixed once created</td></tr>
+        <tr><td>Editors could mark assets Accepted; deleted assets erased their grants; everyone could see all requests</td><td>Accepting needs a steward or the approver; grants on deleted assets are revoked and kept; requests are visible only to the people involved</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">204 automated tests pass, 74 of them for these features. Real Slack delivery was tested against a stand-in.</p>
   </div>
 </section>
 

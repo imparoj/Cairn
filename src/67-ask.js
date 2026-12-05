@@ -74,7 +74,7 @@
     else if (t.type === 'Issue') acts = `<a class="btn sm" href="#/quality?tab=incidents">Open incident</a>`;
     else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
     else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept</button>`;
-    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
+    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
     else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
     return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
   }
@@ -85,7 +85,7 @@
     const a = A(r.asset), f = r.facts || {};
     const seen = new Set();
     const imp = (f.results || f.impacted || f.upstream || []).map((x) => ({ ...x, a: A(x.id) })).filter((x) => x.a && !seen.has(x.id) && seen.add(x.id));
-    const impTitle = f.results ? 'Results' : r.intent === 'changes' ? 'Changed' : f.upstream ? 'Upstream' : r.intent === 'privacy' ? (a ? 'Personal data involved' : 'Needs attention') : r.intent === 'quality' && !a ? 'Failing' : 'Downstream';
+    const impTitle = f.results ? (r.intent === 'access' ? 'Asset' : 'Results') : r.intent === 'changes' ? 'Changed' : f.upstream ? 'Upstream' : r.intent === 'privacy' ? (a ? 'Personal data involved' : 'Needs attention') : r.intent === 'quality' && !a ? 'Failing' : 'Downstream';
     const people = (f.people || []).filter((p) => U(p.id));
     const tasks = (f.tasks || []).map((id) => db.tasks.find((t) => t.id === id)).filter(Boolean);
     return `<section class="ask-a">${qline}<div class="ask-body">

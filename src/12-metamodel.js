@@ -4,7 +4,7 @@
   const BUILTIN_TYPE_META = JSON.parse(JSON.stringify(TYPE_META));
   const ATTR_KINDS = { text: 'Short text', longtext: 'Long text', number: 'Number', date: 'Date', choice: 'Single choice', multichoice: 'Multiple choice', boolean: 'Yes / no', url: 'Link', user: 'Person' };
   const TYPE_GROUPS = ['Business', 'Technical', 'Governance', 'Analytics'];
-  const DEFAULTS = window.CairnDefaults || { types: [], reltypes: [], workflows: [], demoAssets: [] };
+  const DEFAULTS = window.CairnDefaults || { types: [], reltypes: [], workflows: [], demoAssets: [], demoTeams: [], demoTeamOwners: {}, demoWorkflowPatch: {} };
   const typeDefs = () => (db && db.types && db.types.length ? db.types : DEFAULTS.types);
   const relDefs = () => (db && db.reltypes && db.reltypes.length ? db.reltypes : DEFAULTS.reltypes);
   const typeDef = (name) => typeDefs().find((t) => t.name === name);
@@ -30,6 +30,34 @@
 
   /* Load the default data model into a browser-only workspace (the server does this for shared workspaces). */
   function seedMetamodelLocal(d) {
+    seedMetamodelCore(d);
+    seedLocalExtras(d);
+  }
+  /* What later versions add to a browser-only workspace that already exists: the "Data access" workflow, and the demo teams. Each is added once. */
+  function seedLocalExtras(d) {
+    const copy = (x) => JSON.parse(JSON.stringify(x));
+    d.teams = d.teams || []; d.access = d.access || []; d.workflows = d.workflows || [];
+    const demo = d.assets.some((a) => a.id === 'tb_fact');
+    if (demo && !d.teamsSeeded && !d.teams.length) {
+      d.teams = copy(DEFAULTS.demoTeams || []).map((t) => Object.assign(t, { createdAt: new Date().toISOString() }));
+      Object.entries(DEFAULTS.demoTeamOwners || {}).forEach(([tid, ids]) => ids.forEach((id) => { const a = d.assets.find((x) => x.id === id); if (a && !a.ownerTeam) a.ownerTeam = tid; }));
+    }
+    if (demo) d.teamsSeeded = true;
+    if (!d.accessWfSeeded) {
+      if (!d.workflows.some((w) => w.trigger === 'access')) {
+        const wf = (DEFAULTS.workflows || []).find((w) => w.trigger === 'access');
+        if (wf) d.workflows.push(copy(wf));
+      }
+      d.accessWfSeeded = true;
+    }
+    if (demo && d.teams.some((t) => t.id === 'tm_priv')) {  // the privacy review of the access workflow goes to the Privacy Office
+      Object.entries(DEFAULTS.demoWorkflowPatch || {}).forEach(([wid, steps]) => {
+        const w = d.workflows.find((x) => x.id === wid);
+        if (w) w.steps.forEach((s) => { if (steps[s.id] && s.assignee === 'role:steward') Object.assign(s, steps[s.id]); });
+      });
+    }
+  }
+  function seedMetamodelCore(d) {
     if (d.types && d.types.length) return;
     const copy = (x) => JSON.parse(JSON.stringify(x));
     d.types = copy(DEFAULTS.types); d.reltypes = copy(DEFAULTS.reltypes); d.workflows = copy(DEFAULTS.workflows);

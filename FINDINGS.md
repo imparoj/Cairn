@@ -474,3 +474,58 @@ The review confirmed these were already sound:
 - **Not tested here:**
   - Sending through a real mail server, because none is available on this computer.
   - Posting to a real Slack workspace, which needs a webhook link from your Slack. Slack delivery was tested against a stand-in.
+
+---
+
+# Part 8: Teams, data access requests and bulk editing (Dec 5, 2026)
+
+The worker agent (Sonnet) built this. The deep-thinker agent (Opus) reviewed it, the worker fixed the findings, and I re-verified the result in the browser.
+
+## What it does
+- **Teams and groups.**
+  - A **Teams** page lists teams with members and leads. Stewards and admins create teams; leads manage their own team's members.
+  - Assets have an **Owning team**, shown on the asset page, as a catalog filter and in search (`team:finance`).
+  - Workflow steps can go to a named team or to "the asset's owning team".
+  - The demo has four teams: Finance Data, Customer Data, Privacy Office and Data Platform.
+- **Data access requests.**
+  - Anyone, including Viewers, can choose **Request access** on a data asset and give a purpose, a level (Read, or Read and export) and a duration (30, 90 or 180 days, or no end date).
+  - Requests run through the **Data access** workflow (Data model → Workflows): approval by the owner or owning team, then a privacy review only when the data holds personal or sensitive columns.
+  - Each asset has an **Access** tab listing grants and pending requests. Owners, stewards and team leads can mark a grant provisioned or revoke it, and requesters can withdraw.
+  - Settings shows **Your data access**. Grants expire automatically, with a reminder 7 days before.
+  - Cairn records and routes the decision. Your data team still grants the actual database permission, and `GET /api/v1/access` lets a script pick up approved grants.
+  - Approvers get alerts, requesters hear the outcome, Slack channels can follow access events, and Ask Cairn answers "who has access to X?".
+- **Bulk editing.**
+  - Editors and above get checkboxes in the catalog and an action bar: owner, steward, owning team, tier, add or remove a classification, status, add to a data product, follow, and delete (stewards only).
+  - Each change shows a confirmation line first, records history on every asset, and offers **Undo** for 10 seconds.
+  - `POST /api/v1/assets/bulk` does the same from scripts, up to 500 assets at a time.
+
+## What the review found, and the fixes
+| Finding | Fix |
+|---|---|
+| The server didn't check who an access request was routed to, so an editor could assign a request to themselves and approve it | The server works out each step's eligible approvers from the stored workflow, asset and teams, and refuses any other assignee. The requester is never an approver while anyone else is eligible. |
+| Whoever approved the first step could approve the whole request, skipping the privacy review | Only the holder of the last step that runs can approve, and the server decides which steps run from the asset's own classifications |
+| An approval task could be moved onto another request or reassigned by the requester | A task's request, asset, step and assignee are fixed once created. Requesters can only close their tasks by withdrawing. |
+| Editors could mark any asset Accepted (an older gap, made easy by bulk editing) | Accepting an asset needs a steward, an admin or the holder of its approval task |
+| Two people saving at once could get "not allowed" and lose the rest of their edits | Conflicting items are set aside first and returned as conflicts; the rest are checked and saved |
+| Deleting an asset erased its access grants, so nobody would know to remove the database permission | Grants on a deleted asset are revoked with the reason "Asset deleted", the requester and owner are told, and the records stay |
+| A grant could be revoked in someone else's name, and an editor could make themselves owner and provision in one save | Revokes are recorded in the actor's own name, and access-manager rights are judged on the asset as it was before the save |
+| Every Viewer could see everyone's access requests and purposes | Requests are visible only to the requester, the asset's owner, steward and team, approvers, and stewards or admins |
+| New installs didn't get the Data access workflow | It is seeded into every workspace, including empty ones |
+| Smaller issues | Stricter input checks, unique team names, no duplicate Slack messages, decisions credited from the stored record, faster checks on large selections, a clearer Undo, and safer ids |
+
+The review confirmed these were already sound:
+- **Existing workflows:** asset approval and certification runs behave exactly as before.
+- **Expiry:** only the server can expire a grant, the tick is safe to run repeatedly, and nobody can extend an approved grant.
+- **Teams:** a lead can't promote themselves or rename the team.
+- **Escaping:** team names, purposes and notes are escaped everywhere.
+
+## Verified
+- **Automated tests:** 204 pass (74 of them for these features), and 3 skip unless a live PostgreSQL database is configured.
+- **In the browser:**
+  - Grace (Viewer) requested read access to `crm.customers`. The form showed the route: owner or team approval, then privacy review because the table holds personal data.
+  - Elena approved step 1, and the request moved to privacy review. Approving the whole request directly as Elena was refused.
+  - Sam (Privacy Office) approved, and the grant appeared on the Access tab with an expiry date of Mar 5, 2027.
+  - A bulk "Set owning team" on 2 columns showed the confirmation line, saved, and Undo restored both on the server.
+  - The Teams pages, the Access tab, the catalog and Settings fit at phone width.
+- **Also fixed while verifying:** a malformed save request crashed with a server error. It now gets a clear 400.
+- **Not tested here:** real Slack delivery (tested against a stand-in), and the team edit and delete windows by hand (their server rules are tested).

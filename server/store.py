@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 COLLECTIONS = ['users', 'communities', 'domains', 'assets', 'relations', 'rules', 'tasks', 'activity',
-               'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows']
+               'announcements', 'products', 'kpis', 'notifications', 'snapshots', 'views', 'types', 'reltypes', 'workflows', 'teams', 'access']
 CAPS = {'activity': 400, 'notifications': 600, 'snapshots': 90}
 ROLES = ['viewer', 'editor', 'steward', 'admin']
 ROLE_LABEL = {'viewer': 'Viewer', 'editor': 'Editor', 'steward': 'Steward', 'admin': 'Admin'}
@@ -147,11 +147,13 @@ class Store:
             return out, self.rev(c), revs
 
     def item_revs(self, c, coll, ids):
-        if not ids:
-            return {}
-        q = ','.join('?' * len(ids))
-        return {r['id']: (r['rev'], json.loads(r['data']) if not r['deleted'] else None, r['updated_by'])
-                for r in c.execute(f'SELECT id, rev, data, deleted, updated_by FROM items WHERE coll=? AND id IN ({q})', (coll, *ids))}
+        out = {}
+        for k in range(0, len(ids), 500):  # chunked: a large bulk edit stays under SQLite's variable limit
+            part = ids[k:k + 500]
+            q = ','.join('?' * len(part))
+            for r in c.execute(f'SELECT id, rev, data, deleted, updated_by FROM items WHERE coll=? AND id IN ({q})', (coll, *part)):
+                out[r['id']] = (r['rev'], json.loads(r['data']) if not r['deleted'] else None, r['updated_by'])
+        return out
 
     def get(self, coll, item_id):
         with self.db() as c:
@@ -209,6 +211,9 @@ class Store:
             try:
                 if hook and self.on_write:
                     new = self._new_ids(c, changes)
+                    # what each access request looked like before this write, so listeners can tell a decision from an edit
+                    new['access_prev'] = self.item_revs(c, 'access', [str(i['id']) for i in (changes.get('access') or {}).get('upsert', [])])
+                    new['access_prev'] = {i: v[1] for i, v in new['access_prev'].items() if v[1] is not None}
                 rev = self.rev(c) + 1
                 seq = int(self.meta(c, 'seq', 0))
                 ts = now()

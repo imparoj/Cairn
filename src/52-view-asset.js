@@ -7,11 +7,12 @@
     if (LINEAGE_TYPES.includes(a.type)) tabs.push(['lineage', 'Lineage']);
     if (a.type === 'Table' || a.type === 'Column') tabs.push(['profile', 'Profile']);
     if (a.type === 'Table') tabs.push(['contract', 'Contract']);
+    if (accessable(a)) tabs.push(['access', `Access<span class="cnt">${accessCount(a)}</span>`]);
     tabs.push(['quality', `Quality<span class="cnt">${rulesFor(id).length}</span>`], ['history', `History<span class="cnt">${a.versions.length}</span>`], ['activity', `Activity<span class="cnt">${a.comments.length}</span>`]);
     if (!tabs.some((t) => t[0] === tab)) tab = 'overview';
     trackView(a.id);
     const openTask = db.tasks.find((t) => t.assetId === a.id && t.status === 'Open' && t.type === 'Approval');
-    const body = { overview: tabOverview, relations: tabRelations, lineage: tabLineage, profile: tabProfile, contract: tabContract, quality: tabQuality, history: tabHistory, activity: tabActivity }[tab](a, q);
+    const body = { overview: tabOverview, relations: tabRelations, lineage: tabLineage, profile: tabProfile, contract: tabContract, access: tabAccess, quality: tabQuality, history: tabHistory, activity: tabActivity }[tab](a, q);
     const following = a.followers.includes(db.currentUser), up = a.votes.up.includes(db.currentUser), down = a.votes.down.includes(db.currentUser);
     const ce = contractEval(a);
     return `
@@ -26,7 +27,7 @@
       <div class="actions">
         <button class="btn ${following ? 'on' : ''}" data-act="follow" data-id="${a.id}" title="${following ? 'Stop following' : 'Follow to see changes on your home page'}">${ic('star')}${following ? 'Following' : 'Follow'}<span class="cnt">${a.followers.length}</span></button>
         <span class="votes"><button class="vbtn ${up ? 'on' : ''}" data-act="vote" data-dir="up" data-id="${a.id}" title="Useful">${ic('up')}${a.votes.up.length}</button><button class="vbtn ${down ? 'on' : ''}" data-act="vote" data-dir="down" data-id="${a.id}" title="Not useful">${ic('down')}${a.votes.down.length}</button></span>
-        ${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${a.id}">Edit</button>
+        ${accessButton(a)}${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${a.id}">Edit</button>
         <details class="menu"><summary class="btn">More ▾</summary><div class="menu-list">
           <button data-act="announce" data-id="${a.id}">Post announcement</button>
           <button data-act="report-issue" data-id="${a.id}">Report incident</button>
@@ -76,6 +77,7 @@
     </div>
     <aside class="card">
       <div class="side-sec"><h4>Responsibilities</h4><div class="row"><span class="faint small" style="width:64px">Owner</span>${person(a.owner, true)}</div><div class="row"><span class="faint small" style="width:64px">Steward</span>${person(a.steward, true)}</div>
+        ${a.ownerTeam ? `<div class="row"><span class="faint small" style="width:64px">Team</span>${teamLink(a.ownerTeam)}</div>` : ''}
         ${isBiz(a) ? `<div class="row"><span class="faint small" style="width:64px">Reviewers</span><span style="display:inline-flex;gap:3px;flex-wrap:wrap">${(a.reviewers || []).map((u) => avatar(u, true)).join('') || '<span class="faint small">None</span>'}</span></div>` : ''}</div>
       <div class="side-sec"><h4>Criticality</h4><select class="inp sm" data-act-change="set-tier" data-id="${a.id}">${tierOpts(a.tier || '')}</select></div>
       <div class="side-sec"><h4>Certification</h4>${a.certified ? `<div class="cert-box">${ic('cert')}<div><b>Certified</b><div class="faint small">by ${esc(uname(a.certified.by))} · ${fmtDate(a.certified.at)}</div></div></div>` : `<span class="faint small">${a.status === 'Accepted' ? 'Not certified.' : 'Only accepted assets can be certified.'}</span>`}
@@ -238,11 +240,12 @@
       ${rulesTable(rs, rs.some((r) => r.assetId !== a.id))}</section>
       <section class="card"><div class="card-h"><h2>Incidents</h2><button class="btn sm" data-act="report-issue" data-id="${a.id}">+ Report incident</button></div>${incs.length ? incs.map(taskFull).join('') : empty('No incidents on this asset.')}</section>`;
   }
-  const FIELD_LABEL = { name: 'Name', type: 'Type', domainId: 'Domain', description: 'Description', owner: 'Owner', steward: 'Steward', classifications: 'Classification', attrs: 'Attributes', tier: 'Criticality', reviewers: 'Reviewers', status: 'Status', certified: 'Certification', contract: 'Data contract' };
+  const FIELD_LABEL = { name: 'Name', type: 'Type', domainId: 'Domain', description: 'Description', owner: 'Owner', steward: 'Steward', ownerTeam: 'Owning team', classifications: 'Classification', attrs: 'Attributes', tier: 'Criticality', reviewers: 'Reviewers', status: 'Status', certified: 'Certification', contract: 'Data contract' };
   function fmtField(k, v) {
     if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '—';
     if (k === 'domainId') return (D(v) || {}).name || v;
     if (k === 'owner' || k === 'steward') return uname(v);
+    if (k === 'ownerTeam') return teamName(v);
     if (k === 'reviewers') return v.map(uname).join(', ');
     if (k === 'classifications') return v.join(', ');
     if (k === 'attrs') return Object.entries(v).map(([a, b]) => a + ': ' + b).join('\n');

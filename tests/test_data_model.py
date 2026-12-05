@@ -35,7 +35,7 @@ class DataModel(unittest.TestCase):
         names = {t['name'] for t in w['types']}
         self.assertTrue({'Business Term', 'Table', 'Pipeline', 'ML Model'} <= names)
         self.assertIn('produces', {r['id'] for r in w['reltypes']})
-        self.assertEqual({x['id'] for x in w['workflows']}, {'wf_glossary', 'wf_ai', 'wf_cert'})
+        self.assertEqual({x['id'] for x in w['workflows']}, {'wf_glossary', 'wf_ai', 'wf_cert', 'wf_access'})
         ids = {a['id'] for a in w['assets']}
         self.assertTrue({'pl_dbt', 'ml_churn'} <= ids)
         produced = {r['target'] for r in w['relations'] if r['type'] == 'produces' and r['source'] == 'pl_dbt'}

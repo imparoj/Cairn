@@ -15,7 +15,7 @@ import ssl
 import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'demo'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
+import access  # noqa: E402
 import alerts  # noqa: E402
 import api_v1  # noqa: E402
 import assistant  # noqa: E402
@@ -103,21 +104,280 @@ def _changed_keys(old, new):
     return {k for k in keys if json.dumps(old.get(k), sort_keys=True) != json.dumps(new.get(k), sort_keys=True)}
 
 
-def _workflow_approver(user, asset_id):
+def _memo(memo, key, fn):
+    if key not in memo:
+        memo[key] = fn()
+    return memo[key]
+
+
+def _open_tasks(memo):
+    return _memo(memo, 'tasks', lambda: store.collections(['tasks'])['tasks'])
+
+
+def _workflow_approver(user, asset_id, memo=None):
     """True if this person holds an open approval task for the asset (a workflow step assigned to them)."""
-    return any(t.get('assetId') == asset_id and t.get('status') == 'Open' and t.get('type') == 'Approval' and t.get('assignee') == user
-               for t in store.collections(['tasks'])['tasks'])
+    tasks = _open_tasks(memo) if memo is not None else store.collections(['tasks'])['tasks']
+    return any(t.get('assetId') == asset_id and t.get('status') == 'Open' and t.get('type') == 'Approval' and t.get('assignee') == user for t in tasks)
 
 
-def _check_relation(r):
+ACCESS_LEVELS = ('Read', 'Read and export')
+ACCESS_DURATIONS = (30, 90, 180, 0)
+ACCESS_IMMUTABLE = ('assetId', 'requester', 'purpose', 'level', 'durationDays', 'createdAt')
+ACCESS_DECISION_KEYS = {'status', 'decidedAt', 'decidedBy', 'expiresAt', 'workflow', 'lastWorkflow'}
+ACCESS_TEXT_MAX = 2000
+CLOCK_SKEW_DAYS = 2
+ID_PATTERN = re.compile(r'^[A-Za-z0-9_.:-]{1,80}$')
+FREE_ID_COLLECTIONS = ('types', 'reltypes')  # built-in model ids are names such as "Business Term"
+
+
+def _batch_index(memo, changes, coll):
+    """The items a batch upserts to one collection, by id, indexed once."""
+    return _memo(memo, 'batch:' + coll, lambda: {str(x.get('id')): x for x in (changes.get(coll) or {}).get('upsert', [])})
+
+
+def _team_lead(user, team_id):
+    team = store.get('teams', team_id) if team_id else None
+    return bool(team and user in (team.get('leads') or []))
+
+
+def _access_manager(acct, asset_id):
+    """Who may mark access provisioned or revoke it: the asset's owner or steward, a lead of its owning team, stewards and admins.
+    Read from the store, so it describes the asset as it was before the batch being checked."""
+    if _role_ok(acct, 'steward'):
+        return True
+    asset = store.get('assets', asset_id) or {}
+    return acct['user_id'] in (asset.get('owner'), asset.get('steward')) or _team_lead(acct['user_id'], asset.get('ownerTeam'))
+
+
+def _routing(memo):
+    """What the routing rules need, read once per batch."""
+    def load():
+        ws = store.collections(['assets', 'relations', 'teams', 'users', 'workflows'])
+        contains = {}
+        for r in ws['relations']:
+            if r.get('type') == 'contains':
+                contains.setdefault(r.get('source'), []).append(r.get('target'))
+        return {'assets': {a['id']: a for a in ws['assets']}, 'contains': contains, 'teams': {t['id']: t for t in ws['teams']},
+                'users': {u['id'] for u in ws['users']}, 'roles': roles_by_user(), 'workflows': ws['workflows']}
+    return _memo(memo, 'routing', load)
+
+
+def _run_of(acc):
+    run = acc.get('workflow')
+    return run if isinstance(run, dict) and isinstance(run.get('steps'), list) and run['steps'] else None
+
+
+def _steps(memo, acc):
+    """(run, steps, indexes of the steps that run) for a request, with sensitivity worked out from the stored asset and its columns."""
+    r = _routing(memo)
+    run = _run_of(acc)
+    if not run:
+        return None, [], []
+    sens = access.is_sensitive(acc.get('assetId'), r['assets'], r['contains'])
+    return run, run['steps'], access.active_steps(run['steps'], sens)
+
+
+def _holds_task(memo, user, acc_id, step=None, run_id=None):
+    """True if this person holds an open Access task for this request (optionally at this step of this run)."""
+    return any(t.get('type') == 'Access' and t.get('accessId') == acc_id and t.get('status') == 'Open' and t.get('assignee') == user
+               and (step is None or t.get('wfStep') == step) and (run_id is None or t.get('run') == run_id) for t in _open_tasks(memo))
+
+
+def _check_team(acct, item, old, changes, memo):
+    me = acct['user_id']
+    for k in ('members', 'leads'):
+        if not isinstance(item.get(k, []), list) or not all(isinstance(x, str) for x in item.get(k, [])):
+            raise Denied(f'A team’s {k} must be a list of people')
+    name = str(item.get('name') or '').strip()
+    if not name:
+        raise Denied('Give the team a name')
+    users = _routing(memo)['users']
+    if any(u not in users for u in list(item.get('members') or []) + list(item.get('leads') or [])):
+        raise Denied('Team members and leads must be people in this workspace')
+    if not set(item.get('leads') or []) <= set(item.get('members') or []):
+        raise Denied('A team lead must also be a member of the team')
+    others = [t for t in _routing(memo)['teams'].values() if t['id'] != item['id']] + [t for i, t in _batch_index(memo, changes, 'teams').items() if i != str(item['id'])]
+    if any(str(t.get('name') or '').strip().lower() == name.lower() for t in others):
+        raise Denied('Another team already has that name')
+    if _role_ok(acct, 'steward'):
+        return
+    if old is None:
+        raise Denied('Only stewards and admins can create teams')
+    if me in (old.get('leads') or []) and _changed_keys(old, item) <= {'members'}:
+        return
+    raise Denied('Only stewards and admins can change a team’s name, description or leads. A team lead can change its members.')
+
+
+def _check_new_access(acct, item, changes, memo):
+    me = acct['user_id']
+    if item.get('requester') != me:
+        raise Denied('Access requests must be made in your own name')
+    if item.get('status') != 'Pending' or any(item.get(k) for k in ('decidedBy', 'decidedAt', 'expiresAt', 'provisioned', 'provisionedBy', 'provisionedAt', 'revokedBy', 'revokedAt')):
+        raise Denied('A new access request must start as pending, not yet decided or provisioned')
+    days = item.get('durationDays')
+    if item.get('level') not in ACCESS_LEVELS or type(days) is not int or days not in ACCESS_DURATIONS:
+        raise Denied('Choose Read or Read and export, and a duration of 30, 90 or 180 days or no end date')
+    purpose = item.get('purpose')
+    if not isinstance(purpose, str) or len(purpose.strip()) < 10:
+        raise Denied('Say what the access is for, in at least 10 characters')
+    if len(purpose) > ACCESS_TEXT_MAX or len(str(item.get('note') or '')) > ACCESS_TEXT_MAX or not isinstance(item.get('note') or '', str):
+        raise Denied(f'The purpose and note can each be at most {ACCESS_TEXT_MAX} characters')
+    r = _routing(memo)
+    asset = r['assets'].get(item.get('assetId'))
+    if not asset:
+        raise Denied('That asset no longer exists')
+    run = _run_of(item)
+    if not run or not isinstance(run.get('id'), str) or run.get('by') != me:
+        raise Denied('A new access request must start its approval run')
+    if not access.same_steps(run['steps'], access.expected_steps(r['workflows'], asset)):
+        raise Denied('The access workflow changed while you were filling this in. Reload and try again.')
+    sens = access.is_sensitive(asset['id'], r['assets'], r['contains'])
+    if run.get('step') != access.active_steps(run['steps'], sens)[0]:
+        raise Denied('A new access request must start at its first step')
+
+
+def _check_access_item(acct, item, old, changes, memo):
+    """The rules for data access requests: anyone may ask in their own name; only the people the workflow routes the
+    request to (or an admin) may decide it, and only the holder of the last step that runs may approve; only the asset's
+    owners and stewards record provisioning or revoke."""
+    me = acct['user_id']
+    admin = _role_ok(acct, 'admin')
+    if old is None:
+        _check_new_access(acct, item, changes, memo)
+        return
+    for k in ACCESS_IMMUTABLE:
+        if item.get(k) != old.get(k):
+            raise Denied('An access request’s asset, requester, purpose, level and duration can’t be changed after it is made')
+    keys = _changed_keys(old, item)
+    if not keys:
+        return
+    old_status, new_status = old.get('status'), item.get('status')
+    not_requester = old.get('requester') != me
+    if new_status != old_status:
+        if new_status == 'Withdrawn':
+            gone = item.get('assetId') in ((changes.get('assets') or {}).get('delete') or [])
+            if old_status != 'Pending' or not (old.get('requester') == me or admin or (gone and _role_ok(acct, 'steward'))):
+                raise Denied('Only the person who asked can withdraw a pending request')
+            allowed = {'status', 'workflow', 'lastWorkflow', 'decidedAt'}
+        elif new_status in ('Approved', 'Denied'):
+            if old_status != 'Pending':
+                raise Denied('Only a pending request can be approved or denied')
+            if item.get('decidedBy') != me:
+                raise Denied('A decision must be recorded in your own name')
+            run, steps, act = _steps(memo, old)
+            if new_status == 'Denied':
+                ok = admin or (not_requester and _holds_task(memo, me, old['id'], run_id=(run or {}).get('id')))
+            else:
+                last = act[-1] if act else None
+                ok = admin or (not_requester and run is not None and _holds_task(memo, me, old['id'], step=last, run_id=run.get('id')))
+                if ok and not admin and steps[last].get('mode') == 'all' and any(
+                        t.get('accessId') == old['id'] and t.get('status') == 'Open' and t.get('wfStep') == last and t.get('assignee') != me for t in _open_tasks(memo)):
+                    raise Denied('Everyone assigned to this step must approve first')
+            if not ok:
+                raise Denied('Only the person holding the last approval step, or an admin, can approve this request; any current approver can deny it')
+            allowed = ACCESS_DECISION_KEYS
+            if new_status == 'Approved':
+                end = access.parse_time(item.get('expiresAt'))
+                if not item.get('durationDays'):
+                    if item.get('expiresAt'):
+                        raise Denied('This request has no end date')
+                elif not end or end > datetime.now(timezone.utc) + timedelta(days=item['durationDays'] + CLOCK_SKEW_DAYS):
+                    raise Denied('Access can’t be granted for longer than was requested')
+        elif new_status == 'Revoked':
+            if old_status != 'Approved':
+                raise Denied('Only granted access can be revoked')
+            if not _access_manager(acct, old.get('assetId')):
+                raise Denied('Only the asset’s owner or steward, a lead of its owning team, or a steward or admin can revoke access')
+            if item.get('revokedBy') != me:
+                raise Denied('Revoking must be recorded in your own name')
+            allowed = {'status', 'revokedAt', 'revokedBy', 'revokeReason'}
+        else:
+            raise Denied('That status change isn’t allowed')
+        bad = keys - allowed
+        if bad:
+            raise Denied(f'A change of status can’t also change {", ".join(sorted(bad))}')
+        return
+    if old_status == 'Pending':
+        run = _run_of(old)
+        if not (admin or (not_requester and _holds_task(memo, me, old['id'], run_id=(run or {}).get('id')))):
+            raise Denied('Only the person this request is waiting on can move it along')
+        if keys - {'workflow', 'lastWorkflow'}:
+            raise Denied('A pending request’s details can’t be changed')
+        if item.get('workflow') is not None and (_run_of(item) or {}).get('steps') != (run or {}).get('steps'):
+            raise Denied('The steps of a request in progress can’t be changed')
+        return
+    if old_status == 'Approved' and keys <= {'provisioned', 'provisionedBy', 'provisionedAt'}:
+        if not _access_manager(acct, old.get('assetId')):
+            raise Denied('Only the asset’s owner or steward, a lead of its owning team, or a steward or admin can record provisioning')
+        if item.get('provisioned') and item.get('provisionedBy') != me:
+            raise Denied('Provisioning must be recorded in your own name')
+        return
+    if keys <= {'expiryWarnedAt'} and admin:
+        return
+    raise Denied('That change to an access request isn’t allowed')
+
+
+ACCESS_TASK_IDENTITY = ('accessId', 'assetId', 'run', 'wfStep', 'type')
+ACCESS_TASK_CLOSE_KEYS = {'status', 'resolution', 'closedAt', 'decidedBy'}
+
+
+def _check_access_task(acct, item, old, changes, memo):
+    """Tasks that route an access request. The requester creates the first step's tasks together with the request; the holder of
+    the previous step creates the next step's. Whoever is given a step must be eligible for it under the step's rule."""
+    me = acct['user_id']
+    admin = _role_ok(acct, 'admin')
+    if old is not None:
+        for k in ACCESS_TASK_IDENTITY:
+            if item.get(k) != old.get(k):
+                raise Denied('A task can’t be moved to another request, step or type')
+        if item.get('assignee') != old.get('assignee'):
+            raise Denied('Access tasks can’t be reassigned')
+        if _changed_keys(old, item) - ACCESS_TASK_CLOSE_KEYS:
+            raise Denied('Only the outcome of an access task can change')
+        acc_id = old.get('accessId')
+        stored = store.get('access', acc_id)
+        batch = _batch_index(memo, changes, 'access').get(str(acc_id))
+        closing = item.get('status') == 'Done'
+        withdrawing = bool(stored and stored.get('requester') == me and batch and batch.get('status') == 'Withdrawn' and closing)
+        if admin or old.get('assignee') == me or withdrawing or (closing and _holds_task(memo, me, acc_id, step=old.get('wfStep'), run_id=old.get('run'))):
+            return
+        raise Denied('Only the assignee, or someone who holds the same step of this request, can update this task')
+    acc_id = item.get('accessId')
+    if not isinstance(acc_id, str):
+        raise Denied('An access task must say which request it belongs to')
+    stored = store.get('access', acc_id)
+    acc = stored or _batch_index(memo, changes, 'access').get(acc_id)
+    if not acc:
+        raise Denied('That access request no longer exists')
+    if acc.get('status') != 'Pending':
+        raise Denied('That access request is no longer pending')
+    if item.get('type') != 'Access' or item.get('assetId') != acc.get('assetId'):
+        raise Denied('An access task must point at the requested asset')
+    run, steps, act = _steps(memo, acc)
+    idx = item.get('wfStep')
+    if not run or item.get('run') != run.get('id') or type(idx) is not int or idx not in act:
+        raise Denied('That task doesn’t belong to a step this request will run')
+    if stored is None:
+        if acc.get('requester') != me or idx != act[0]:
+            raise Denied('Only the requester can create the first step’s tasks, and only with the request')
+    elif not admin:
+        pos = act.index(idx)
+        if pos == 0 or not _holds_task(memo, me, acc_id, step=act[pos - 1], run_id=run.get('id')):
+            raise Denied('Only the holder of the previous step can open the next step')
+    r = _routing(memo)
+    if item.get('assignee') not in access.eligible(steps[idx], r['assets'][acc['assetId']], acc.get('requester'), r['teams'], r['users'], r['roles']):
+        raise Denied('That person can’t be given this step of the request. The requester can never approve their own request.')
+
+
+def _check_relation(r, memo):
     """Relation types can limit which asset types they connect."""
-    ws = store.collections(['assets', 'reltypes'])
-    rt = next((x for x in ws['reltypes'] if x['id'] == r.get('type')), None)
-    if ws['reltypes'] and not rt:
+    rts = _memo(memo, 'reltypes', lambda: store.collections(['reltypes'])['reltypes'])
+    rt = next((x for x in rts if x['id'] == r.get('type')), None)
+    if rts and not rt:
         raise Denied(f'Unknown relation type “{r.get("type")}”')
     if not rt:
         return
-    types = {a['id']: a.get('type') for a in ws['assets']}
+    types = _memo(memo, 'asset_types', lambda: {a['id']: a.get('type') for a in store.collections(['assets'])['assets']})
     for side, allowed in (('source', rt.get('from') or []), ('target', rt.get('to') or [])):
         t = types.get(r.get(side))
         if allowed and t and t not in allowed:
@@ -128,7 +388,13 @@ def check_changes(acct, changes, current):
     """Raise Denied if this account's role does not allow every change in the batch."""
     me, role = acct['user_id'], acct['role']
     label = ROLE_LABEL[role]
+    memo = {}  # whatever a batch needs from the store is read once, however many items it has
+    team_ids = lambda: _memo(memo, 'team_ids', lambda: {x['id'] for x in store.collections(['teams'])['teams']} | set(_batch_index(memo, changes, 'teams')))
     for coll, ch in changes.items():
+        if coll not in FREE_ID_COLLECTIONS:
+            for iid in [x.get('id') for x in ch.get('upsert', [])] + list(ch.get('delete', [])):
+                if not isinstance(iid, str) or not ID_PATTERN.match(iid):
+                    raise Denied('Item ids may only use letters, numbers and _ . : - and be at most 80 characters')
         olds = current.get(coll, {})
         for item in ch.get('upsert', []):
             old = (olds.get(str(item.get('id'))) or (None, None, None))[1]
@@ -157,8 +423,14 @@ def check_changes(acct, changes, current):
             elif coll in ('communities', 'domains', 'kpis'):
                 if not _role_ok(acct, 'steward'):
                     raise Denied(f'{label}s cannot change {coll}; a steward or admin can')
+            elif coll == 'teams':
+                _check_team(acct, item, old, changes, memo)
+            elif coll == 'access':
+                _check_access_item(acct, item, old, changes, memo)
+            elif coll == 'tasks' and (item.get('type') == 'Access' or (old or {}).get('type') == 'Access'):
+                _check_access_task(acct, item, old, changes, memo)
             elif coll == 'tasks':
-                step_approver = item.get('run') and _workflow_approver(me, item.get('assetId'))
+                step_approver = item.get('run') and _workflow_approver(me, item.get('assetId'), memo)
                 if old is None:
                     if role == 'viewer' and item.get('type') not in ('Suggestion', 'Issue') and not step_approver:
                         raise Denied('Viewers can suggest changes and report incidents only')
@@ -168,10 +440,14 @@ def check_changes(acct, changes, current):
                 if old is None:
                     if not _role_ok(acct, 'editor'):
                         raise Denied('Viewers cannot create assets')
+                    if item.get('ownerTeam') and item['ownerTeam'] not in team_ids():
+                        raise Denied('That team no longer exists')
                     continue
                 keys = _changed_keys(old, item) - SYSTEM_KEYS
+                if 'ownerTeam' in keys and item.get('ownerTeam') and item['ownerTeam'] not in team_ids():
+                    raise Denied('That team no longer exists')
                 if role == 'viewer':
-                    allowed = VIEWER_ASSET_KEYS | (APPROVER_ASSET_KEYS if _workflow_approver(me, old['id']) else set())
+                    allowed = VIEWER_ASSET_KEYS | (APPROVER_ASSET_KEYS if _workflow_approver(me, old['id'], memo) else set())
                     bad = keys - allowed
                     if bad:
                         raise Denied(f'Viewers cannot edit {", ".join(sorted(bad))} on assets')
@@ -181,18 +457,18 @@ def check_changes(acct, changes, current):
                     for d in ('up', 'down'):
                         if (set((old.get('votes') or {}).get(d) or []) ^ set((item.get('votes') or {}).get(d) or [])) - {me}:
                             raise Denied('You can only vote for yourself')
-                if 'certified' in keys and not _role_ok(acct, 'steward') and not _workflow_approver(me, old['id']):
+                if 'certified' in keys and not _role_ok(acct, 'steward') and not _workflow_approver(me, old['id'], memo):
                     raise Denied('Only stewards, admins or the assigned workflow approver can certify assets')
                 if 'contract' in keys and not _role_ok(acct, 'steward') and old.get('owner') != me:
                     raise Denied('Only the owner, a steward or an admin can change a data contract')
-                if 'status' in keys and item.get('status') == 'Accepted' and old.get('status') == 'Under Review':
-                    if me not in (old.get('reviewers') or []) and not _role_ok(acct, 'admin') and not _workflow_approver(me, old['id']):
-                        raise Denied('Only a reviewer or the assigned workflow approver can approve this asset')
+                if 'status' in keys and item.get('status') == 'Accepted':
+                    if not _role_ok(acct, 'steward') and not _workflow_approver(me, old['id'], memo):
+                        raise Denied('Only a steward, an admin or the assigned approver can mark an asset Accepted')
             else:  # relations, rules, announcements, products
                 if not _role_ok(acct, 'editor'):
                     raise Denied(f'Viewers cannot change {coll}')
                 if coll == 'relations' and old is None:
-                    _check_relation(item)
+                    _check_relation(item, memo)
         for iid in ch.get('delete', []):
             if coll in ('activity', 'notifications', 'snapshots'):
                 continue
@@ -209,7 +485,7 @@ def check_changes(acct, changes, current):
                 raise Denied('Only stewards and admins can delete assets')
             if coll in ('users',) and not _role_ok(acct, 'admin'):
                 raise Denied('Only admins can remove people')
-            if coll in ('communities', 'domains', 'kpis', 'products') and not _role_ok(acct, 'steward'):
+            if coll in ('communities', 'domains', 'kpis', 'products', 'teams', 'access') and not _role_ok(acct, 'steward'):
                 raise Denied(f'Only stewards and admins can delete {coll}')
             if not _role_ok(acct, 'editor'):
                 raise Denied(f'Viewers cannot delete {coll}')
@@ -255,6 +531,7 @@ def starter_workspace(user_id):
         store.set_meta(c, 'started', now())
     d2 = load_defaults()
     store.write({'types': {'upsert': d2['types']}, 'reltypes': {'upsert': d2['reltypes']}, 'workflows': {'upsert': d2['workflows']}}, 'system')
+    access.seed_workflow(store, d2, allow_empty=True)
     store.audit(user_id, 'workspace.start', '', 'empty starter workspace')
 
 
@@ -264,6 +541,10 @@ def scheduler_loop():
         time.sleep(30)
         try:
             auto_backup()
+        except Exception:
+            traceback.print_exc()
+        try:
+            access.tick(store)
         except Exception:
             traceback.print_exc()
         alert_service.tick()
@@ -327,6 +608,16 @@ def ensure_metamodel(actor='system'):
     return True
 
 
+def ensure_teams_and_access():
+    """Seed what newer versions add to an existing workspace: the demo teams and the "Data access" workflow."""
+    defaults = load_defaults()
+    teams = access.seed_demo_teams(store, defaults)
+    wf = access.seed_workflow(store, defaults, allow_empty=not DEMO)
+    if teams or wf:
+        store.audit('system', 'access.seed', '', ('demo teams ' if teams else '') + ('data access workflow' if wf else ''))
+    return teams, wf
+
+
 def roles_by_user():
     return {a['user_id']: a['role'] for a in store.accounts() if a['active']}
 
@@ -352,6 +643,7 @@ def after_bootstrap(actor):
         store.write({'rules': {'upsert': up}}, 'system')
     out['quality'] = sources.run_quality(store, ROOT, 'system')
     ensure_metamodel()
+    ensure_teams_and_access()
     store.audit(actor, 'workspace.bootstrap', '', {'scans': list(out.keys())})
     return out
 
@@ -549,9 +841,20 @@ class Handler(BaseHTTPRequestHandler):
             if store.is_empty() and DEMO:
                 return self.send(200, {'empty': True})
             ws, rev, revs = store.workspace(a['user_id'])
+            if not _role_ok(a, 'steward'):  # one rule for who sees which access requests
+                keep = access.visible(ws['access'], a['user_id'], a['role'], {x['id']: x for x in ws['assets']}, {x['id']: x for x in ws['teams']}, ws['tasks'])
+                ws['access'] = keep
+                revs['access'] = {x['id']: revs['access'][x['id']] for x in keep if x['id'] in revs['access']}
             return self.send(200, {'workspace': ws, 'rev': rev, 'revs': revs, 'roles': roles_by_user()})
         if verb == 'GET' and p == '/api/changes':
             ch, rev, revs = store.changes_since(int(q.get('since') or 0), a['user_id'])
+            if not _role_ok(a, 'steward') and ch.get('access', {}).get('upsert'):
+                ws = store.collections(['assets', 'teams', 'tasks'])
+                keep = access.visible(ch['access']['upsert'], a['user_id'], a['role'], {x['id']: x for x in ws['assets']}, {x['id']: x for x in ws['teams']}, ws['tasks'])
+                ids = {x['id'] for x in keep}
+                ch['access']['upsert'] = keep
+                ch['access']['by'] = {i: v for i, v in ch['access'].get('by', {}).items() if i in ids}
+                revs['access'] = {i: v for i, v in revs.get('access', {}).items() if i in ids}
             return self.send(200, {'changes': ch, 'rev': rev, 'revs': revs})
         if verb == 'POST' and p == '/api/sync':
             return self.sync(a, data)
@@ -573,20 +876,24 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(ws, dict) or not isinstance(ws.get('assets'), list):
                     return self.err(400, 'That file is not a valid Cairn export')
                 rev = store.replace_workspace(ws, a['user_id'])
+                access.reset_flags(store)  # an imported workspace is seeded as if it were new
                 ensure_metamodel()
+                ensure_teams_and_access()
                 rev = store.rev()
                 store.audit(a['email'], 'workspace.import', '', f'{len(ws["assets"])} assets')
                 return self.send(200, {'ok': True, 'rev': rev})
-            with store.db() as c:
-                c.execute('DELETE FROM items')
-                c.execute('DELETE FROM search')
-                c.execute("DELETE FROM meta WHERE k IN ('rev','seq')")
+            with store.lock:
+                with store.db() as c:
+                    c.execute('DELETE FROM items')
+                    c.execute('DELETE FROM search')
+                    c.execute("DELETE FROM meta WHERE k IN ('rev','seq')")
+                access.reset_flags(store)
             store.audit(a['email'], 'workspace.reset')
             return self.send(200, {'ok': True, 'empty': True})
         if verb == 'GET' and p == '/api/search':
             return self.send(200, {'hits': store.search(q.get('q', ''), int(q.get('limit') or 40))})
         if verb == 'POST' and p == '/api/assistant':
-            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True), a['user_id'], data.get('contextAsset'))
+            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True), a['user_id'], data.get('contextAsset'), a['role'])
             store.audit(a['email'], 'assistant.ask', res.get('asset') or '', (data.get('question') or '')[:200])
             return self.send(200, res)
         if verb == 'POST' and p == '/api/quality/run':
@@ -652,15 +959,17 @@ class Handler(BaseHTTPRequestHandler):
     def _sync(self, a, data):
         changes = data.get('changes') or {}
         base = data.get('baseRevs') or {}
+        if (not isinstance(changes, dict) or not isinstance(base, dict)
+                or not all(isinstance(ch, dict) and isinstance(ch.get('upsert', []), list)
+                           and isinstance(ch.get('delete', []), list)
+                           and all(isinstance(x, dict) for x in ch.get('upsert', []))
+                           for ch in changes.values())):
+            return self.err(400, 'Send changes as {collection: {upsert: [...], delete: [...]}}.')
         with store.lock, store.db() as c:
             current = {coll: store.item_revs(c, coll, [str(x.get('id')) for x in ch.get('upsert', [])] + [str(i) for i in ch.get('delete', [])])
                        for coll, ch in changes.items()}
-            try:
-                check_changes(a, changes, current)
-            except Denied as e:
-                store.audit(a['email'], 'sync.denied', '', str(e))
-                return self.err(403, str(e))
-            # optimistic concurrency: refuse items someone else changed after this client last saw them
+            # optimistic concurrency first: items someone else changed after this client last saw them come back as
+            # conflicts, not as refusals, and the rest of the batch is checked and applied
             conflicts = []
             for coll, ch in changes.items():
                 if coll in ('activity', 'notifications', 'snapshots', 'views'):
@@ -672,10 +981,20 @@ class Handler(BaseHTTPRequestHandler):
                     seen = cb.get(iid)
                     if cur and seen is not None and cur[0] > seen and cur[2] != a['user_id']:
                         conflicts.append({'coll': coll, 'id': iid, 'by': cur[2]})
-            if conflicts:
-                skip = {(x['coll'], x['id']) for x in conflicts}
+            skip = {(x['coll'], x['id']) for x in conflicts}
+            # an access request upserted with nothing changed is left alone, so it can't be re-stamped or re-announced by someone else
+            for coll, ch in changes.items():
+                if coll == 'access':
+                    skip |= {(coll, str(x.get('id'))) for x in ch.get('upsert', [])
+                             if (current.get(coll, {}).get(str(x.get('id'))) or (None, None))[1] is not None and not _changed_keys(current[coll][str(x.get('id'))][1], x)}
+            if skip:
                 changes = {coll: {'upsert': [x for x in ch.get('upsert', []) if (coll, str(x.get('id'))) not in skip], 'delete': ch.get('delete', [])}
                            for coll, ch in changes.items()}
+            try:
+                check_changes(a, changes, current)
+            except Denied as e:
+                store.audit(a['email'], 'sync.denied', '', str(e))
+                return self.err(403, str(e))
             rev = store.write(changes, a['user_id'], c)
         store.flush_hooks()
         n = sum(len(ch.get('upsert', [])) + len(ch.get('delete', [])) for ch in changes.values())
@@ -897,6 +1216,7 @@ def main():
         print('No sign-ins yet. Create the first admin:  python3 server/manage.py create-admin --email you@company.com --name "Your Name"')
     if ensure_metamodel():
         print('Added the default data model and workflows')
+    ensure_teams_and_access()
     alert_service.start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)

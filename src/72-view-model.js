@@ -31,12 +31,12 @@
     const wfs = db.workflows || [];
     if (!wfs.length) return `<section class="card">${empty('No workflows yet. Without one, Submit for review sends a single approval to a reviewer, and stewards certify assets directly.')}</section>`;
     return wfs.map((w) => {
-      const live = db.assets.filter((a) => a.workflow && a.workflow.wf === w.id);
+      const live = [...db.assets.filter((a) => a.workflow && a.workflow.wf === w.id), ...(db.access || []).filter((x) => x.workflow && x.workflow.wf === w.id).map((x) => A(x.assetId))].filter(Boolean);
       return `<section class="card wf-card"><div class="card-h"><div><h2 style="margin:0">${esc(w.name)} ${w.active ? '<span class="pill ok">Active</span>' : '<span class="pill grey">Off</span>'}</h2>
-        <div class="faint small">${w.trigger === 'certification' ? 'Starts when someone requests certification' : 'Starts when someone submits an asset for review'} · ${(w.types || []).length ? w.types.map(esc).join(', ') : 'all asset types'}${w.trigger === 'approval' ? ` · if rejected, back to ${esc(w.onReject || 'Rejected')}` : ''}</div></div>
+        <div class="faint small">${{ certification: 'Starts when someone requests certification', access: 'Starts when someone requests access to data' }[w.trigger] || 'Starts when someone submits an asset for review'} · ${(w.types || []).length ? w.types.map(esc).join(', ') : 'all asset types'}${w.trigger === 'approval' ? ` · if rejected, back to ${esc(w.onReject || 'Rejected')}` : ''}</div></div>
         <div class="actions"><button class="btn sm" data-act="model-wf-toggle" data-id="${w.id}">${w.active ? 'Turn off' : 'Turn on'}</button><button class="btn sm" data-act="model-wf" data-id="${w.id}">Edit</button><button class="xbtn" title="Delete workflow" data-act="model-wf-del" data-id="${w.id}">×</button></div></div>
         ${w.description ? `<p class="muted" style="margin:0 0 10px">${esc(w.description)}</p>` : ''}
-        <div class="wf-flow"><span class="wf-node start">${w.trigger === 'certification' ? 'Certification requested' : 'Submitted for review'}</span>${(w.steps || []).map((s, i) => `<span class="wf-arrow">→</span><span class="wf-node"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(assigneeLabel(s.assignee))}${s.mode === 'all' ? ' (all must approve)' : ''}</span>${s.dueDays ? `<span>within ${s.dueDays} day${s.dueDays === 1 ? '' : 's'}</span>` : ''}</span>`).join('')}<span class="wf-arrow">→</span><span class="wf-node end">${w.trigger === 'certification' ? 'Certified' : 'Accepted'}</span></div>
+        <div class="wf-flow"><span class="wf-node start">${{ certification: 'Certification requested', access: 'Access requested' }[w.trigger] || 'Submitted for review'}</span>${(w.steps || []).map((s, i) => `<span class="wf-arrow">→</span><span class="wf-node"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(assigneeLabel(s.assignee))}${s.mode === 'all' ? ' (all must approve)' : ''}</span>${s.onlyIfSensitive ? '<span>only for personal data</span>' : ''}${s.dueDays ? `<span>within ${s.dueDays} day${s.dueDays === 1 ? '' : 's'}</span>` : ''}</span>`).join('')}<span class="wf-arrow">→</span><span class="wf-node end">${{ certification: 'Certified', access: 'Access approved' }[w.trigger] || 'Accepted'}</span></div>
         ${live.length ? `<div class="faint small" style="margin-top:10px">In progress: ${live.map((a) => alink(a)).join(' ')}</div>` : ''}</section>`;
     }).join('');
   }
@@ -66,11 +66,13 @@
       ${r.builtin ? '<p class="faint small" style="margin:0">Built-in relation types connect any assets; you can change their wording.</p>' : `<fieldset><legend>From <span class="faint">(none ticked = any type)</span></legend>${typeChecks('from', r.from)}</fieldset><fieldset><legend>To <span class="faint">(none ticked = any type)</span></legend>${typeChecks('to', r.to)}</fieldset>`}
       ${mActions(r.id ? 'Save relation type' : 'Create relation type')}</form>`);
   }
-  function stepRow(s) {
+  function stepRow(s, trigger) {
     s = s || { name: '', assignee: 'steward', mode: 'any', dueDays: 3 };
-    const choices = [...ASSIGNEE_RULES, ...db.users.map((u) => ['user:' + u.id, u.name])];
+    const choices = [...ASSIGNEE_RULES, ...(db.teams || []).map((x) => ['team:' + x.id, 'Team: ' + x.name]), ...db.users.map((u) => ['user:' + u.id, u.name])];
+    if (s.assignee && s.assignee.startsWith('team:') && !choices.some((c) => c[0] === s.assignee)) choices.push([s.assignee, 'Team: (deleted team)']);
     return `<div class="erow srow"><input class="inp" data-k="name" placeholder="Step name, e.g. Legal review" value="${esc(s.name)}"><select class="inp" data-k="assignee">${opts(choices, s.assignee)}</select>
       <select class="inp" data-k="mode">${opts([['any', 'Any one approves'], ['all', 'All must approve']], s.mode)}</select><label class="chk">Due in <input class="inp sm" data-k="dueDays" type="number" min="0" max="90" value="${s.dueDays || ''}" style="width:60px"> days</label>
+      <label class="chk sens-opt" title="Skip this step unless the asset, or a column in it, is classified as personal or sensitive data"${trigger === 'access' ? '' : ' hidden'}><input type="checkbox" data-k="onlyIfSensitive" ${s.onlyIfSensitive ? 'checked' : ''}> Only for personal data</label>
       <span class="erow-btns"><button type="button" class="xbtn" data-act="erow-up" title="Move up">↑</button><button type="button" class="xbtn" data-act="erow-del" title="Remove">×</button></span></div>`;
   }
   function workflowForm(id) {
@@ -79,7 +81,7 @@
       <div class="row2"><label>Name<input name="name" required maxlength="60" value="${esc(w.name)}"></label><label>Starts when<select name="trigger">${opts(Object.entries(WF_TRIGGERS), w.trigger)}</select></label></div>
       <label>Description<input name="description" maxlength="240" value="${esc(w.description || '')}"></label>
       <fieldset><legend>Applies to <span class="faint">(none ticked = every asset type)</span></legend>${typeChecks('types', w.types)}</fieldset>
-      <fieldset><legend>Steps, in order</legend><div id="erows">${(w.steps || []).map(stepRow).join('')}</div><button type="button" class="btn sm" data-act="erow-add-step">+ Add a step</button></fieldset>
+      <fieldset><legend>Steps, in order</legend><div id="erows">${(w.steps || []).map((s) => stepRow(s, w.trigger)).join('')}</div><button type="button" class="btn sm" data-act="erow-add-step">+ Add a step</button></fieldset>
       <div class="row2"><label>If rejected, the asset goes back to<select name="onReject">${opts([['Rejected', 'Rejected'], ['Candidate', 'Candidate (so it can be fixed and resubmitted)']], w.onReject || 'Rejected')}</select></label><label class="chk" style="align-self:end"><input type="checkbox" name="active" ${w.active ? 'checked' : ''}> Active</label></div>
       <p class="faint small" style="margin:0">Requests already in progress keep the steps they started with.</p>${mActions(w.id ? 'Save workflow' : 'Create workflow')}</form>`);
   }
@@ -119,7 +121,7 @@
     },
     mwf(f) {
       const fd = new FormData(f), id = f.dataset.id, old = (db.workflows || []).find((x) => x.id === id);
-      const steps = rowsOf(f, 'srow').filter((s) => s.name).map((s, i) => ({ id: 's' + (i + 1), name: s.name, assignee: s.assignee, mode: s.mode, dueDays: Math.max(0, Math.min(90, parseInt(s.dueDays, 10) || 0)) }));
+      const steps = rowsOf(f, 'srow').filter((s) => s.name).map((s, i) => ({ id: 's' + (i + 1), name: s.name, assignee: s.assignee, mode: s.mode, dueDays: Math.max(0, Math.min(90, parseInt(s.dueDays, 10) || 0)), ...(s.onlyIfSensitive && fd.get('trigger') === 'access' ? { onlyIfSensitive: true } : {}) }));
       if (!steps.length) { toast('Add at least one step'); return; }
       const w = Object.assign({}, old || { id: uid('wf') }, { name: fd.get('name').trim(), description: fd.get('description').trim(), trigger: fd.get('trigger'), types: fd.getAll('types'), onReject: fd.get('onReject'), active: !!fd.get('active'), steps });
       db.workflows = db.workflows || [];
@@ -150,11 +152,16 @@
     },
     'model-wf-toggle': (el) => { const w = db.workflows.find((x) => x.id === el.dataset.id); w.active = !w.active; save(); toast(w.active ? `${w.name} is on` : `${w.name} is off`); render(); },
     'erow-add-attr': () => { $('#erows').insertAdjacentHTML('beforeend', attrRow()); $('#erows .arow:last-child input').focus(); },
-    'erow-add-step': () => { $('#erows').insertAdjacentHTML('beforeend', stepRow()); $('#erows .srow:last-child input').focus(); },
+    'erow-add-step': () => { $('#erows').insertAdjacentHTML('beforeend', stepRow(null, $('#modalCard form').trigger.value)); $('#erows .srow:last-child input').focus(); },
     'erow-del': (el) => el.closest('.erow').remove(),
     'erow-up': (el) => { const r = el.closest('.erow'); if (r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling); },
     'wf-decide': (el) => decideAndSave(db.tasks.find((t) => t.id === el.dataset.id), el.dataset.op === 'approve'),
-    'wf-cancel': (el) => { const a = A(el.dataset.id); if (!confirm(`Withdraw the ${a.workflow.name} request for “${a.name}”?`)) return; cancelRun(a); save(); toast('Request withdrawn'); render(); },
+    'wf-cancel': (el) => {
+      const acc = el.dataset.kind === 'access', h = acc ? (db.access || []).find((x) => x.id === el.dataset.id) : A(el.dataset.id), a = holderAsset(h);
+      if (!h || !h.workflow) { render(); return; }
+      if (!confirm(`Withdraw the ${h.workflow.name} request for “${a.name}”?`)) return;
+      cancelRun(h); save(); toast('Request withdrawn'); render();
+    },
     'request-cert': (el) => {
       const a = A(el.dataset.id), wf = findWorkflow(a, 'certification');
       if (!wf) return;

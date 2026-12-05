@@ -20,6 +20,7 @@
       <label>Part of / broader term <span class="faint">(optional)</span><select name="parent"><option value="">— none —</option>${opts(containers.map((x) => [x.id, `${x.type}: ${x.name}`]), parent ? parent.id : '')}</select></label>
       <label>Definition / description<textarea name="description" rows="4">${esc(a.description)}</textarea></label>
       <div class="row2"><label>Owner<select name="owner">${userOpts(a.owner, true)}</select></label><label>Steward<select name="steward">${userOpts(a.steward, true)}</select></label></div>
+      ${(db.teams || []).length || a.ownerTeam ? `<label>Owning team <span class="faint">(optional)</span><select name="ownerTeam"><option value="">— No team —</option>${opts((db.teams || []).map((x) => [x.id, x.name]), a.ownerTeam || '')}</select></label>` : ''}
       <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${u.id}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
       <fieldset><legend>Classification</legend>${CLASSIFICATIONS.map((c) => `<label class="chk"><input type="checkbox" name="cls" value="${c}" ${a.classifications.includes(c) ? 'checked' : ''}> ${c}</label>`).join('')}</fieldset>
       <div class="attr-slot">${attrFieldsHtml(a.type, a.attrs)}</div>
@@ -115,6 +116,7 @@
       String(fd.get('attrs') || '').split('\n').forEach((l) => { const i = l.indexOf(':'); if (i > 0 && l.slice(0, i).trim()) attrs[l.slice(0, i).trim()] = l.slice(i + 1).trim(); });
       Object.assign(attrs, af.attrs);
       const data = { name: fd.get('name').trim(), type, domainId: fd.get('domainId'), description: fd.get('description').trim(), owner: fd.get('owner') || null, steward: fd.get('steward') || null, classifications: fd.getAll('cls'), attrs, tier: fd.get('tier') ? +fd.get('tier') : null };
+      if (f.elements.ownerTeam) data.ownerTeam = fd.get('ownerTeam') || null;
       if (BIZ.includes(type)) data.reviewers = fd.getAll('reviewers');
       let a;
       if (id) {

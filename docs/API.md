@@ -29,6 +29,9 @@ Tokens stop working when they are revoked, or when their sign-in is disabled. Tr
 | `GET /api/v1/quality/rules` | Rules with their latest result | Any |
 | `POST /api/v1/quality/run` | Runs checks against the sources. Optional body `{"rules": ["q1", …]}`. | Editor |
 | `GET /api/v1/incidents` | Data incidents. Option: `status` (`Open`, `Done` or `all`). | Any |
+| `POST /api/v1/assets/bulk` | Change many assets at once. Body `{"ids": [up to 500], "set": {"owner", "steward", "ownerTeam", "tier", "classifications_add": [], "classifications_remove": []}}`. Each changed asset gets a version entry like a single edit; unchanged assets are skipped. Returns a result per id (`updated`, `unchanged`, `not_found`). Other fields return 400. | Editor |
+| `GET /api/v1/access` | Data access requests, for provisioning scripts. Options: `status` (for example `Approved`), `provisioned` (`true` or `false`), `asset`, `limit`, `offset`. | Steward |
+| `POST /api/v1/access/{id}` | Records that the database permission was set up. Body `{"provisioned": true}`. Only approved access; the asset's owner or steward, a lead of its owning team, a steward or an admin. | Owner, steward or admin |
 
 Errors come back as `{"error": "…"}` with status 400 (bad input), 401 (missing or revoked token), 403 (role too low) or 404 (not found).
 
@@ -59,6 +62,8 @@ result = json.load(urllib.request.urlopen(req))
 failing = [r for r in result['results'] if r['status'] == 'fail']
 raise SystemExit(f'{len(failing)} rule(s) failing' if failing else 0)
 ```
+
+Provisioning script sketch: list `GET /api/v1/access?status=Approved&provisioned=false`, grant each permission in your database, then `POST /api/v1/access/{id}` with `{"provisioned": true}`. Cairn records and routes the decision; it does not grant database permissions itself.
 
 ## Notes
 

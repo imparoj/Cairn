@@ -9,11 +9,14 @@ facts (and links) come from the catalog, never from the model.
 import json
 import os
 import re
+
+import access
 from datetime import datetime, timedelta, timezone
 
 MODEL = 'claude-opus-5-5'
 
 INTENTS = [
+    ('access', r"(who (all )?(has|have|can get) access|do i have access|have access to|what access do i have|\bmy (data )?access\b|\baccess (requests?|grants?|list)\b|which (data|tables?|assets?) can i (use|see|access)|who can (see|use|read|query))"),
     ('drop', r'\b(drop|delete|remove|retire|decommission|get rid of)\b'),
     ('rename', r'\brenam\w*\b'),
     ('type', r'\b(data ?type|change (the )?type|cast|precision|varchar|decimal|integer)\b'),
@@ -27,7 +30,7 @@ INTENTS = [
     ('find', r'^\s*(show( me)?|find|list|search( for)?|look up|where (is|are|can i find)|which|what)\b.*\b(tables?|columns?|terms?|reports?|dashboards?|kpis?|policies|polic(y|ies)|pipelines?|models?|assets?|datasets?|code sets?|databases?)\b|^\s*(show( me)?|find|search( for)?|look up)\b'),
     ('change', r'\b(change|modify|alter|update|edit|break|impact|affect|depend)\w*\b'),
 ]
-LABEL = {'drop': 'Drop or delete', 'rename': 'Rename', 'type': 'Change data type', 'deprecate': 'Deprecate',
+LABEL = {'access': 'Data access', 'drop': 'Drop or delete', 'rename': 'Rename', 'type': 'Change data type', 'deprecate': 'Deprecate',
          'change': 'Change', 'upstream': 'Upstream sources', 'owner': 'Ownership', 'quality': 'Quality', 'privacy': 'Personal data',
          'tasks': 'Your tasks', 'changes': 'Recent changes', 'find': 'Search', 'help': 'Getting started'}
 TYPE_WORDS = {'table': 'Table', 'column': 'Column', 'term': 'Business Term', 'report': 'Report', 'dashboard': 'Report', 'kpi': 'KPI',
@@ -37,6 +40,7 @@ HELP = ('Here are things you can ask:\n'
         '- **What breaks if I change** a table, column or term?\n'
         '- **Where does** a column or report **come from**?\n'
         '- **Who owns** an asset? **Is** it **reliable**?\n'
+        '- **Who has access to** a table? **Do I have access** to it?\n'
         '- **What\'s waiting for me?** or **What changed this week?**\n'
         '- **Show me** customer tables, revenue reports or PII columns\n'
         '- **Which personal data has no policy?** or **What is failing right now?**')
@@ -49,7 +53,7 @@ COMMAND = re.compile(r'^\s*(show( me)?|find|list|search( for)?|look up)\b', re.I
 
 def detect_intent(q):
     ql = q.lower()
-    if COMMAND.match(ql) and not any(re.search(p, ql) for n, p in INTENTS if n in ('drop', 'rename', 'type', 'deprecate', 'upstream', 'owner', 'tasks', 'changes')):
+    if COMMAND.match(ql) and not any(re.search(p, ql) for n, p in INTENTS if n in ('access', 'drop', 'rename', 'type', 'deprecate', 'upstream', 'owner', 'tasks', 'changes')):
         return 'find'  # "show me PII columns" is a search, even though it mentions personal data
     for name, pat in INTENTS:
         if re.search(pat, ql):
@@ -65,6 +69,8 @@ class Graph:
         self.rules = ws['rules']
         self.tasks = ws['tasks']
         self.products = ws.get('products', [])
+        self.teams = {x['id']: x for x in ws.get('teams', [])}
+        self.access = ws.get('access', [])
 
     def out(self, i, t):
         return [r['target'] for r in self.rels if r['source'] == i and r['type'] == t]
@@ -289,7 +295,8 @@ def narrate(g, a, intent, f):
         return lines[0] + ('\n\nDirectly from:\n' + '\n'.join(lines[1:]) if len(lines) > 1 else '')
     if intent == 'owner':
         o, s = a.get('owner'), a.get('steward')
-        return (f'**{n}** is owned by **{g.uname(o) if o else "nobody yet"}**' + (f' and stewarded by **{g.uname(s)}**' if s else ' and has no steward') +
+        team = g.teams.get(a.get('ownerTeam'))
+        return (f'**{n}** is owned by **{g.uname(o) if o else "nobody yet"}**' + (f', of the **{team["name"]}** team,' if team else '') + (f' and stewarded by **{g.uname(s)}**' if s else ' and has no steward') +
                 f'. {len(a.get("followers") or [])} {"person follows" if len(a.get("followers") or []) == 1 else "people follow"} it.')
     if intent == 'quality':
         rs = [r for r in g.rules if r['id'] in f['rules']]
@@ -371,11 +378,70 @@ def tasks_answer(g, user):
     kinds = {}
     for t in mine:
         kinds[t.get('type')] = kinds.get(t.get('type'), 0) + 1
-    label = {'Approval': 'approval', 'Issue': 'incident', 'Suggestion': 'suggested change'}
+    label = {'Approval': 'approval', 'Issue': 'incident', 'Suggestion': 'suggested change', 'Access': 'access request'}
     parts = [f'{n} {label.get(k, k.lower())}{"s" if n > 1 else ""}' for k, n in kinds.items()]
     overdue = sum(1 for t in mine if t.get('dueAt') and t['dueAt'] < datetime.now(timezone.utc).isoformat())
     text = f'You have **{len(mine)}** open task{"s" if len(mine) != 1 else ""}: {", ".join(parts)}.' + (f' **{overdue}** {"is" if overdue == 1 else "are"} overdue.' if overdue else '')
     return text, {'tasks': [t['id'] for t in mine[:8]]}
+
+
+def _until(x):
+    end = x.get('expiresAt')
+    if not end:
+        return 'with no end date'
+    try:
+        d = datetime.fromisoformat(end.replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    return 'until ' + d.strftime('%b %d, %Y').replace(' 0', ' ')
+
+
+def _active(x, ref=None):
+    if x.get('status') != 'Approved':
+        return False
+    try:
+        end = datetime.fromisoformat(x['expiresAt'].replace('Z', '+00:00')) if x.get('expiresAt') else None
+    except ValueError:
+        end = None
+    return end is None or end > (ref or datetime.now(timezone.utc))
+
+
+def access_answer(g, user, asset, question):
+    """Who has access to something, whether you do, or everything you can use. Returns (text, facts)."""
+    mine = re.search(r"\b(do i have|can i|my access|what access do i have|i have access|which (data|tables?|assets?) can i)\b", question.lower())
+    if asset is None and not mine:
+        return 'I couldn’t tell which asset you mean. Name a table, column or report, for example “Who has access to analytics.fact_sales?”', {'results': [], 'access': []}
+    if asset is None:
+        own = [x for x in g.access if x.get('requester') == user and (_active(x) or x.get('status') == 'Pending') and x.get('assetId') in g.assets]
+        if not own:
+            return 'You have no granted or pending access requests. Open an asset and choose **Request access**.', {'results': [], 'access': []}
+        own.sort(key=lambda x: (x.get('status') != 'Approved', g.name(x['assetId'])))
+        lines = [f'You have **{sum(1 for x in own if x["status"] == "Approved")}** active grant(s) and **{sum(1 for x in own if x["status"] == "Pending")}** pending request(s):']
+        for x in own[:12]:
+            lines.append(f'- {g.name(x["assetId"])}: {x["level"]}, ' + (f'granted {_until(x)}' if x['status'] == 'Approved' else 'waiting for a decision'))
+        return '\n'.join([lines[0], '', *lines[1:]]), {'results': [{'id': x['assetId'], 'hops': 0} for x in own[:12]], 'access': [x['id'] for x in own]}
+    here = [x for x in g.access if x.get('assetId') == asset['id']]
+    grants = [x for x in here if _active(x)]
+    pending = [x for x in here if x.get('status') == 'Pending']
+    n = asset['name']
+    if mine:
+        g_me = next((x for x in grants if x.get('requester') == user), None)
+        p_me = next((x for x in pending if x.get('requester') == user), None)
+        if g_me:
+            text = f'Yes. You have **{g_me["level"]}** access to **{n}**, {_until(g_me)}.' + ('' if g_me.get('provisioned') else ' The database permission has not been set up yet.')
+        elif p_me:
+            text = f'Not yet. Your request for **{n}** is waiting for a decision.'
+        else:
+            text = f'No. You have no recorded access to **{n}**. Choose **Request access** on the asset page to ask for it.'
+        return text, {'results': [{'id': asset['id'], 'hops': 0}], 'access': [x['id'] for x in here if x.get('requester') == user]}
+    if not grants and not pending:
+        return f'Nobody has recorded access to **{n}** in Cairn yet. Cairn tracks requests made through it, not permissions granted elsewhere.', {'results': [{'id': asset['id'], 'hops': 0}], 'access': []}
+    lines = [f'**{len(grants)}** {"person has" if len(grants) == 1 else "people have"} recorded access to **{n}**' + (f' and **{len(pending)}** request(s) are pending:' if pending else ':')]
+    for x in sorted(grants, key=lambda x: g.uname(x['requester']))[:15]:
+        lines.append(f'- {g.uname(x["requester"])}: {x["level"]}, {_until(x)}' + ('' if x.get('provisioned') else ' (not yet provisioned)'))
+    for x in pending[:5]:
+        lines.append(f'- {g.uname(x["requester"])}: {x["level"]}, pending')
+    return '\n'.join([lines[0], '', *lines[1:]]), {'results': [{'id': asset['id'], 'hops': 0}], 'access': [x['id'] for x in grants + pending]}
 
 
 def changes_answer(g, user, activity, days=7):
@@ -431,8 +497,9 @@ def find_answer(g, store, question, types):
     return f'Found **{len(pool)}** {what}{flt}{about}.' + (' Showing the first 12.' if len(pool) > 12 else ''), {'results': [{'id': a['id'], 'hops': 0} for a in pool[:12]]}
 
 
-def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None):
-    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity'])
+def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None, role='viewer'):
+    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity', 'teams', 'access'])
+    ws['access'] = access.visible(ws['access'], user_id, role, {a['id']: a for a in ws['assets']}, {x['id']: x for x in ws['teams']}, ws['tasks'])  # the same rule as the workspace
     g = Graph(ws)
     question = (question or '').strip()[:500]
     intent = detect_intent(question)
@@ -441,6 +508,12 @@ def answer(store, question, asset_id=None, use_model=True, user_id=None, context
     if intent in simple and not asset_id:
         text, facts = simple[intent]()
         return {'intent': intent, 'intentLabel': LABEL[intent], 'asset': None, 'answer': text, 'facts': facts, 'source': 'cairn', 'note': None}
+    if intent == 'access':
+        found = resolve(g, question, asset_id, store, fuzzy=False) or resolve(g, question, asset_id, store, fuzzy=not re.search(r'\b(my|i)\b', question.lower()))
+        if not found and context_asset in g.assets and FOLLOW_UP.search(question):
+            found = [g.assets[context_asset]]
+        text, facts = access_answer(g, user_id, found[0] if found else None, question)
+        return {'intent': intent, 'intentLabel': LABEL[intent], 'asset': found[0]['id'] if found else None, 'answer': text, 'facts': facts, 'source': 'cairn', 'note': None}
     targets = resolve(g, question, asset_id, store, fuzzy=intent not in ('privacy', 'quality'))
     if not targets and context_asset in g.assets and (FOLLOW_UP.search(question) or len(question.split()) <= 4):
         targets = [g.assets[context_asset]]  # a follow-up such as "and who owns it?"
