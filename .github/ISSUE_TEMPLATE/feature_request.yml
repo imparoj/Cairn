@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement to Cairn
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What would you like Cairn to do? Alternatives you considered are welcome too.
+    validations:
+      required: true
+  - type: textarea
+    id: who
+    attributes:
+      label: Who it helps
+      description: Which roles or teams would use this, and how often?
+    validations:
+      required: true

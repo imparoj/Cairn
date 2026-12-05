@@ -113,6 +113,8 @@ python3 -m unittest discover -s tests -t tests
 
 The tests start real servers on free ports with throwaway data folders. Node is needed for the end-to-end tests and openssl for the HTTPS test; tests skip themselves when either is missing. Coverage is listed in [docs/FEATURES.md](docs/FEATURES.md#tests).
 
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Files
 
 | Path | What it is |
