@@ -652,6 +652,7 @@ body.front-page .sync { margin-left: 0; }
 /* ---------- v12: teams, data access requests and bulk editing ---------- */
 /* teams */
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.team-grid > .card { margin-top: 0; }
 .team-card { display: flex; flex-direction: column; gap: 8px; color: var(--text); text-decoration: none; transition: border-color .15s, box-shadow .15s; }
 .team-card:hover { border-color: var(--accent); text-decoration: none; }
 .team-card .card-h { margin-bottom: 0; }
