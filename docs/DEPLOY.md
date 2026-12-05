@@ -108,7 +108,9 @@ Cookies are then marked secure automatically, and every response tells browsers 
 
 ## 5. Single sign-on
 
-Cairn works with any OpenID Connect provider. People sign in with your identity provider, and their **role still comes from Cairn**. Password sign-in keeps working alongside it, for example for a break-glass admin.
+Cairn works with any OpenID Connect provider, for example Okta, Microsoft Entra ID, Google Workspace, Auth0 or Keycloak. People sign in with your identity provider and are matched to their Cairn sign-in by email; their **role still comes from Cairn**. Password sign-in keeps working alongside it, for example for a break-glass admin.
+
+For any provider: register Cairn as a web application and set the redirect URI to `<your Cairn address>/api/sso/callback`. Steps for Okta and Entra follow.
 
 **Okta**
 
@@ -136,6 +138,15 @@ CAIRN_OIDC_LABEL=Okta
 CAIRN_OIDC_ALLOWED_DOMAINS=yourcompany.com
 CAIRN_OIDC_NEW_USER_ROLE=viewer
 ```
+
+| Variable | Value |
+|---|---|
+| `CAIRN_PUBLIC_URL` | The address people use |
+| `CAIRN_OIDC_ISSUER` | Your provider's issuer URL |
+| `CAIRN_OIDC_CLIENT_ID`, `CAIRN_OIDC_CLIENT_SECRET` | From the app registration |
+| `CAIRN_OIDC_LABEL` | Optional. Button text; the sign-in page then shows "Sign in with …" |
+| `CAIRN_OIDC_ALLOWED_DOMAINS` | Optional. Email domains allowed to sign in, comma-separated |
+| `CAIRN_OIDC_NEW_USER_ROLE` | Optional. `viewer` or `editor` (see below) |
 
 `CAIRN_OIDC_NEW_USER_ROLE` controls what happens to people without a Cairn sign-in. If you set it, they get a sign-in with that role the first time they authenticate. If you leave it unset, only people an admin has already added can sign in.
 
@@ -222,6 +233,18 @@ Cairn tells people when something needs them, by email and in Slack. Nothing is 
 3. Use **Send test** to check the channel.
 
 Only admins can add or remove channels. Cairn accepts `https://hooks.slack.com/` URLs only, never shows a saved URL again (it is masked), and keeps it out of the audit log and error messages. The audit log records `alert.sent`, `alert.failed` (the first failure and the final one) and channel changes.
+
+## Security notes
+
+- The server listens on `127.0.0.1` only. Use `--host` to change this, and use HTTPS when you do (see section 4).
+- Passwords are hashed with PBKDF2-SHA256.
+- Session cookies are `HttpOnly` and `SameSite=Strict`, and also `Secure` when Cairn serves HTTPS or `CAIRN_SECURE_COOKIES=1` is set. With HTTPS, every response includes `Strict-Transport-Security`.
+- Writes need an `X-Cairn` header, which blocks cross-site form posts. API tokens don't need it (see [API.md](API.md#notes)).
+- After 5 failed sign-ins for one email from one IP address, further attempts for that pair are refused for 5 minutes.
+- Custom SQL checks must be a single `SELECT`.
+- Cairn refuses to use its own workspace database, or any other Cairn database, as a data source.
+- API tokens are stored as hashes, and revoking one takes effect immediately.
+- The server checks the role on every change, and the app hides controls the role can't use. Roles are listed in the [README](../README.md#roles).
 
 ## 8. Upgrading
 

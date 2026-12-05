@@ -1,0 +1,30 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Check app.js is up to date with src/
+        run: python3 tools/build.py --check
+      - name: Syntax-check app.js
+        run: node --check app.js
+      - name: Run tests
+        working-directory: tests
+        run: python3 -W ignore -m unittest discover -s . -t .

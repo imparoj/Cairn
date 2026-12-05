@@ -360,7 +360,7 @@ Asking turns the page into a conversation. Questions appear on the right and ans
   - `disable-demo`
   - `backup`, `list-backups` and `restore`. Restore refuses to run while the server is up, and first saves the current workspace.
 - **Backups.** Cairn backs itself up every 24 hours using SQLite's online-backup method, which is safe while it runs, and keeps the newest 14. Interval, count and folder are configurable. Admins see backups in Settings and can click **Back up now**.
-- **[docs/DEPLOY.md](docs/DEPLOY.md):** a deployment guide covering:
+- **[docs/DEPLOY.md](../DEPLOY.md):** a deployment guide covering:
   - running as a service (systemd or launchd)
   - HTTPS through Caddy or nginx, or built in
   - step-by-step single sign-on for Okta and Entra ID
