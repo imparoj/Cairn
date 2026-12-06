@@ -171,7 +171,7 @@
     'cat-more': () => { BULK.limit += 100; renderCat(); },
   };
   const BULK_CHANGE_ACTIONS = {
-    'bulk-toggle': (t) => { if (t.checked) BULK.sel.add(t.dataset.id); else BULK.sel.delete(t.dataset.id); renderCat(); const el = $(`#cat-body input[data-id="${t.dataset.id}"]`); if (el) el.focus(); },
+    'bulk-toggle': (t) => { if (t.checked) BULK.sel.add(t.dataset.id); else BULK.sel.delete(t.dataset.id); renderCat(); const el = $(`#cat-body input[data-id="${CSS.escape(t.dataset.id)}"]`); if (el) el.focus(); },
     'bulk-page': (t) => {
       const shown = catSorted().list.slice(0, BULK.limit);
       shown.forEach((a) => (t.checked ? BULK.sel.add(a.id) : BULK.sel.delete(a.id)));

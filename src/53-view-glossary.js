@@ -13,7 +13,7 @@
     const syn = t.attrs.Synonyms;
     const kids = depth < 4 && !gl.q ? childrenOf(t.id).filter(isBiz).sort(byName) : [];
     const p = parentOf(t.id);
-    return `<article class="term" style="margin-left:${depth * 22}px">${depth ? '<span class="branch"></span>' : ''}<div class="term-h">${typeBadge(t.type)}<a href="#/asset/${t.id}">${esc(t.name)}</a>${pill(t.status)}${certBadge(t)}${t.classifications.map(chip).join('')}<span class="grow"></span><span style="display:inline-flex;gap:2px" title="Reviewers">${(t.reviewers || []).map((u) => avatar(u, true)).join('')}</span></div><p>${esc(t.description)}</p>
+    return `<article class="term" style="margin-left:${depth * 22}px">${depth ? '<span class="branch"></span>' : ''}<div class="term-h">${typeBadge(t.type)}<a href="#/asset/${esc(t.id)}">${esc(t.name)}</a>${pill(t.status)}${certBadge(t)}${t.classifications.map(chip).join('')}<span class="grow"></span><span style="display:inline-flex;gap:2px" title="Reviewers">${(t.reviewers || []).map((u) => avatar(u, true)).join('')}</span></div><p>${esc(t.description)}</p>
       <div class="faint small">${esc((D(t.domainId) || {}).name || '')}${gl.q && p && isBiz(p) ? ' · under ' + esc(p.name) : ''} · Steward: ${esc(uname(t.steward))}${syn ? ' · Synonyms: ' + esc(syn) : ''}${t.attrs.Formula ? ' · Formula: <code>' + esc(t.attrs.Formula) + '</code>' : ''}</div></article>${kids.map((k) => termCard(k, depth + 1)).join('')}`;
   }
   function renderGloss() {

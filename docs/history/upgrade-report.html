@@ -68,7 +68,7 @@
   <div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#2aa59e"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#57c2bb"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#a6e3de"/></svg>Cairn</div>
   <h1>From browser demo to a working governance platform</h1>
   <p class="lede">Part 1 left Cairn with six gaps compared with OpenMetadata. This upgrade closes all six: a shared server, live database connectors, sign-in with roles, quality checks that query real data, column-level lineage, and an assistant that explains what a change would break. Nothing was copied from OpenMetadata.</p>
-  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip"><i></i>Loop 7 · email and Slack alerts published</span><span class="chip"><i></i>Loop 8 · teams, access and bulk editing published</span><span class="chip">Dec 2, 2026</span></div>
+  <div class="status"><span class="chip"><i></i>Loop 1 published</span><span class="chip" id="loop2chip"><i></i>Loop 2 published</span><span class="chip"><i></i>Loop 3 · hardening published</span><span class="chip"><i></i>Loop 4 · data model &amp; workflows published</span><span class="chip"><i></i>Loop 5 · front door published</span><span class="chip"><i></i>Loop 6 · production and detection published</span><span class="chip"><i></i>Loop 7 · email and Slack alerts published</span><span class="chip"><i></i>Loop 8 · teams, access and bulk editing published</span><span class="chip"><i></i>Loop 9 · security audit published</span><span class="chip">Dec 2, 2026</span></div>
 </div></header>
 
 <div class="wrap"><main>
@@ -336,6 +336,22 @@
       </tbody>
     </table></div>
     <p style="margin:0;color:var(--muted)">204 automated tests pass, 74 of them for these features. Real Slack delivery was tested against a stand-in.</p>
+  </div>
+  <div class="loop" id="loop9" style="margin-top:24px">
+    <h3>Loop 9 · Security audit and fixes <span class="pill ok">Published</span></h3>
+    <p style="margin:0;color:var(--muted)">A full audit by one agent, fixes by a second, a review of the fixes, a second round of fixes, then attack scripts and a fresh demo re-checked.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Found in the audit</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><b>Data leak:</b> custom SQL error messages showed personal data to Editors and Viewers</td><td>Generic errors; custom SQL and value checks on personal data need a steward, run read-only and time-limited</td></tr>
+        <tr><td><b>Self-certification:</b> Editors could approve or certify their own assets</td><td>Approval and certification runs are checked on the server; nobody approves their own submission, and only a certification run certifies</td></tr>
+        <tr><td><b>Privacy:</b> access-request purposes leaked through tasks and activity</td><td>Visible only to the people involved; the feed says only "changed access on"</td></tr>
+        <tr><td><b>Takeover:</b> any user could replace a fresh install's workspace</td><td>Admin-only, once; the server sets up the demo itself</td></tr>
+        <tr><td><b>Outage:</b> malformed requests, idle connections or a silent HTTPS client could stall the server</td><td>Size checks, idle timeouts, a connection cap with a queue, and the HTTPS handshake off the main thread</td></tr>
+        <tr><td>Tampering with history, planted links, skipped privacy reviews, sign-in lockouts</td><td>Append-only history, server-side field checks and a stricter browser policy, steward-only label removal, and growing waits instead of lockouts</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin:0;color:var(--muted)">322 automated tests pass, 118 of them new. The PostgreSQL changes were tested against a stand-in.</p>
   </div>
 </section>
 

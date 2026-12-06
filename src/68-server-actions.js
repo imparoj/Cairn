@@ -48,7 +48,7 @@
     'token-revoke': (el) => { if (!confirm('Revoke this token? Anything using it stops working immediately.')) return; api('DELETE', '/api/tokens/' + el.dataset.id, {}).then(() => { toast('Token revoked'); loadTokens(); }).catch((e) => toast(e.message)); },
     'token-copy': (el) => { const t = $('#newToken'); navigator.clipboard.writeText(t.value).then(() => toast('Copied'), () => { t.select(); toast('Press Ctrl/⌘+C to copy'); }); },
     'col-trace': (el) => { const { parts, q } = parseHash(); if (el.dataset.id) q.set('col', el.dataset.id); else q.delete('col'); go('#/' + parts.map(encodeURIComponent).join('/') + '?' + q.toString()); },
-    'acct-pw': (el) => openModal(`<form data-form="acctpw" data-id="${el.dataset.id}" class="mform"><h2>Reset password</h2><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="faint small" style="margin:0">Their current sessions are signed out.</p>${mActions('Reset password')}</form>`),
+    'acct-pw': (el) => openModal(`<form data-form="acctpw" data-id="${esc(el.dataset.id)}" class="mform"><h2>Reset password</h2><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="faint small" style="margin:0">Their current sessions are signed out.</p>${mActions('Reset password')}</form>`),
     'acct-active': (el) => {
       const x = ACC.list.find((a) => a.id === el.dataset.id);
       if (x.active && !confirm(`Disable ${x.email}? They are signed out immediately.`)) return;

@@ -5,7 +5,7 @@
       const [label, help] = KPI_METRICS[k.metric] || [k.metric, ''];
       const v = metricValue(k.metric), ok = v >= k.target;
       const series = snaps.map((s) => s.values[k.metric]).filter((x) => x != null);
-      return `<div class="stat kpi"><div class="card-h" style="margin:0"><div class="lbl">${esc(label)}</div><button class="btn sm ghost" data-act="edit-kpi" data-id="${k.id}" title="Change target">Target ${k.target}%</button></div>
+      return `<div class="stat kpi"><div class="card-h" style="margin:0"><div class="lbl">${esc(label)}</div><button class="btn sm ghost" data-act="edit-kpi" data-id="${esc(k.id)}" title="Change target">Target ${esc(k.target)}%</button></div>
         <div class="val ${ok ? 'ok' : 'warn'}">${v.toFixed(1)}%</div><div class="bar" style="margin:4px 0 8px"><i style="width:${Math.min(100, v)}%;background:var(--${ok ? 'ok' : 'warn'})"></i></div>
         <div class="card-h" style="margin:0"><span class="hint">${esc(help)}</span>${spark(series, k.target, 90, 26)}</div></div>`;
     };
@@ -22,7 +22,7 @@
         const as = db.assets.filter((a) => a.domainId === d.id); if (!as.length) return '';
         const r = (f) => pct(as.filter(f).length / as.length);
         const scs = as.map((a) => score(a.id)).filter((v) => v != null);
-        return `<tr data-href="#/catalog?domain=${d.id}"><td style="font-weight:600">${esc(d.name)}</td><td class="r">${as.length}</td><td class="r">${r((a) => (a.description || '').length >= 20)}</td><td class="r">${r((a) => a.owner)}</td><td class="r">${r((a) => a.tier)}</td><td class="r">${r((a) => a.certified)}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td></tr>`;
+        return `<tr data-href="#/catalog?domain=${esc(d.id)}"><td style="font-weight:600">${esc(d.name)}</td><td class="r">${as.length}</td><td class="r">${r((a) => (a.description || '').length >= 20)}</td><td class="r">${r((a) => a.owner)}</td><td class="r">${r((a) => a.tier)}</td><td class="r">${r((a) => a.certified)}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td></tr>`;
       }).join('')}</tbody></table></div></section>
       <div class="grid-3">
         <section class="card"><div class="card-h"><h2>Criticality distribution</h2><a href="#/catalog?sort=tier">Catalog</a></div>${barRows(tierDist)}</section>

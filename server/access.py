@@ -45,7 +45,7 @@ def seed_workflow(store, defaults, allow_empty=False):
     """Add the default "Data access" workflow to a workspace that predates it. Runs once per workspace
     (an admin who deletes the workflow later does not get it back). Returns True if it added one.
     An empty demo workspace is left for its first-run seeding; allow_empty is for workspaces that start empty by design."""
-    if store.is_empty() and not allow_empty:
+    if not store.seeded() and not allow_empty:
         return False
     with store.lock:
         if store.meta_value(FLAG_WORKFLOW):
@@ -72,7 +72,7 @@ def seed_demo_teams(store, defaults):
     """The four demo teams, the owning team of the demo assets, and the privacy step of the access workflow.
     Runs once, only for the demo workspace, and only while it has no teams. Returns True if it added them."""
     teams = defaults.get('demoTeams') or []
-    if store.is_empty() or not teams or not is_demo(store):
+    if not store.seeded() or not teams or not is_demo(store):
         return False
     with store.lock:
         if store.meta_value(FLAG_TEAMS) or store.collections(['teams'])['teams']:
@@ -97,7 +97,7 @@ def seed_demo_teams(store, defaults):
 def tick(store, warn_days=WARN_DAYS, at=None):
     """End grants whose time has run out and warn people a week before. Safe to run as often as you like:
     each grant is ended once and warned once. Returns (expired, warned)."""
-    if store.is_empty():
+    if not store.seeded():
         return 0, 0
     ref = at or datetime.now(timezone.utc)
     soon = ref + timedelta(days=warn_days)
@@ -140,7 +140,7 @@ def tick(store, warn_days=WARN_DAYS, at=None):
                     notes.append({'id': new_id('nt'), 'user': owner, 'at': ts, 'read': False, 'kind': 'activity', 'href': href,
                                   'text': f'{who}’s access to {name} has ended. Remove the database permission if it is still in place.'})
                 activity.append({'id': new_id('ev'), 'at': ts, 'user': 'system', 'assetId': x.get('assetId'), 'assetName': name,
-                                 'verb': 'ended access to', 'detail': (store.get('users', x.get('requester')) or {}).get('name') or ''})
+                                 'verb': GENERIC_ACCESS_VERB, 'detail': ''})
             else:
                 warned += 1
                 days = max(1, -(-int((end - ref).total_seconds()) // 86400))
@@ -187,16 +187,19 @@ BUILTIN_STEPS = [{'id': 's1', 'name': 'Owner approval', 'assignee': 'owner', 'mo
 STEP_KEYS = ('name', 'assignee', 'mode')
 
 
-def pick_workflow(workflows, asset):
-    """The active access workflow for this asset type (an exact type wins over a catch-all), as the app's findWorkflow does."""
-    lst = [w for w in workflows if w.get('active') and w.get('trigger') == 'access' and (w.get('steps') or [])
+def pick_workflow(workflows, asset, trigger='access'):
+    """The active workflow for this trigger ('access', 'approval' or 'certification') and asset type (an exact type wins
+    over a catch-all), as the app's findWorkflow does."""
+    lst = [w for w in workflows if w.get('active') and w.get('trigger') == trigger and (w.get('steps') or [])
            and (not (w.get('types') or []) or asset.get('type') in w['types'])]
     return next((w for w in lst if w.get('types')), lst[0] if lst else None)
 
 
-def expected_steps(workflows, asset):
-    wf = pick_workflow(workflows, asset)
-    return wf['steps'] if wf else BUILTIN_STEPS
+def expected_steps(workflows, asset, trigger='access'):
+    """The steps a new run of this trigger must start with. Access has a built-in fallback; approval and certification
+    have none (without a workflow, a review is one task to a reviewer, and stewards certify directly), so None."""
+    wf = pick_workflow(workflows, asset, trigger)
+    return wf['steps'] if wf else (BUILTIN_STEPS if trigger == 'access' else None)
 
 
 def same_steps(a, b):
@@ -204,17 +207,46 @@ def same_steps(a, b):
     return norm(a) == norm(b)
 
 
+def detected_personal(asset):
+    """A scan found values that look like personal data in this asset (the server writes `live.detected`)."""
+    return bool(((asset or {}).get('live') or {}).get('detected'))
+
+
 def is_sensitive(asset_id, assets, contains):
-    """The asset, or any column or table inside it, is classified PII or Sensitive."""
+    """The asset, or any column or table inside it, is classified PII or Sensitive, or a scan found personal data in it
+    (so taking the classification off does not take the privacy review off the route)."""
     seen, stack = set(), [asset_id]
     while stack:
         x = stack.pop()
         if x in seen:
             continue
         seen.add(x)
-        if set((assets.get(x) or {}).get('classifications') or []) & SENSITIVE:
+        a = assets.get(x) or {}
+        if set(a.get('classifications') or []) & SENSITIVE or detected_personal(a):
             return True
         stack.extend(contains.get(x, []))
+    return False
+
+
+def target_sensitive(asset_id, assets, contains):
+    """For quality previews, whose counts can reveal values: the asset or anything it contains is classified PII or Sensitive or
+    has personal data detected in it (is_sensitive), and so is anything it sits inside (a column of a personal-data table)."""
+    if is_sensitive(asset_id, assets, contains):
+        return True
+    parents = {}
+    for p, kids in contains.items():
+        for k in kids:
+            parents.setdefault(k, []).append(p)
+    seen, stack = set(), list(parents.get(asset_id, []))
+    while stack:
+        x = stack.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        a = assets.get(x) or {}
+        if set(a.get('classifications') or []) & SENSITIVE or detected_personal(a):
+            return True
+        stack.extend(parents.get(x, []))
     return False
 
 
@@ -261,6 +293,68 @@ def eligible(step, asset, requester, teams, users, roles):
     return {u for u in users if roles.get(u) in ('steward', 'admin') and u != requester}
 
 
+def eligible_for_run(step, asset, submitter, teams, users, roles):
+    """Who may be given this step of an approval or certification run. Never the submitter: if only they are on the route,
+    the owner or steward, then any steward or admin other than them (the same rule as an access request)."""
+    return eligible(step, asset, submitter, teams, users, roles)
+
+
+def eligible_reviewers(asset, submitter, users, roles=None):
+    """Who the single approval task goes to when no approval workflow is set up: the asset's reviewers (or its owner), never the
+    submitter. With only the submitter on that list: any steward or admin other than them, and failing that anyone else."""
+    pool = [u for u in (asset.get('reviewers') or [asset.get('owner')]) if u and u in users and u != submitter]
+    if pool:
+        return set(pool)
+    staff = {u for u in users if (roles or {}).get(u) in ('steward', 'admin') and u != submitter}
+    return staff or {u for u in users if u != submitter}
+
+
+# ---------------------------------------------------------------- what the activity feed may say about access
+ACCESS_VERBS = {'requested access to', 'granted access to', 'denied access to', 'withdrew a request for access to',
+                'provisioned access to', 'revoked access to', 'ended access to'}
+GENERIC_ACCESS_VERB = 'changed access on'
+
+
+STEP_VERB = 'approved a step of'  # also used by asset reviews; an access run's step says so only in the name of its workflow
+
+
+def access_run_names(workflows):
+    """The names the workflow engine gives access runs: an entry 'approved a step of ... (Data access)' is about access."""
+    return {w.get('name') for w in workflows or [] if w.get('trigger') == 'access' and w.get('name')} | {'Data access'}
+
+
+def generic_activity(ev, names=None):
+    """The activity feed is shared with everyone, so an entry about an access request says only that access changed on
+    an asset: not who asked, what they asked for, why, or why it was revoked, nor who a step is waiting on. Those stay on the
+    request itself, which only the people involved can see."""
+    if not isinstance(ev, dict):
+        return ev
+    if ev.get('verb') in ACCESS_VERBS:
+        return dict(ev, verb=GENERIC_ACCESS_VERB, detail='')
+    if ev.get('verb') == STEP_VERB and any(f'({n})' in (ev.get('detail') or '') for n in (names if names is not None else {'Data access'})):
+        return dict(ev, verb=GENERIC_ACCESS_VERB, detail='')
+    return ev
+
+
+GENERIC_ACTIVITY_FLAG = 'activity_generic_v1'
+
+
+def generify_activity(store):
+    """One time: rewrite activity entries stored before access activity was made generic (the purpose and the people on a request
+    were in them). Returns how many were rewritten."""
+    with store.db() as c:
+        if store.meta(c, GENERIC_ACTIVITY_FLAG):
+            return 0
+    ws = store.collections(['activity', 'workflows'])
+    names = access_run_names(ws['workflows'])
+    fixed = [g for g, e in ((generic_activity(e, names), e) for e in ws['activity']) if g != e]
+    if fixed:
+        store.write({'activity': {'upsert': fixed}}, 'system')
+    with store.db() as c:
+        store.set_meta(c, GENERIC_ACTIVITY_FLAG, now())
+    return len(fixed)
+
+
 # ---------------------------------------------------------------- who sees which requests
 def visible(items, user, role, assets, teams, tasks):
     """Stewards and admins see every request. Everyone else sees their own, those on assets they own or steward or whose
@@ -276,3 +370,13 @@ def visible(items, user, role, assets, teams, tasks):
                 or user in (team.get('leads') or []) or user in (team.get('members') or [])):
             out.append(x)
     return out
+
+
+def visible_tasks(subset, all_tasks, access_items, user, role, assets, teams):
+    """A task that routes an access request (it carries accessId) is visible to exactly the people who can see the request,
+    and to whoever it is assigned to. Every other task is untouched. `subset` is the tasks to filter (everything, or just what
+    changed); `all_tasks` and `access_items` are every task and every request, which the rule needs to work out who holds what."""
+    if RANK.get(role, 0) >= RANK['steward']:
+        return list(subset)
+    ids = {x['id'] for x in visible(access_items, user, role, assets, teams, all_tasks)}
+    return [t for t in subset if not t.get('accessId') or t['accessId'] in ids or t.get('assignee') == user]

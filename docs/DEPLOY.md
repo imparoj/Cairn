@@ -98,6 +98,10 @@ With nginx, proxy `location /` to `http://127.0.0.1:8765` and pass the `Host` he
 
 Either way, set `CAIRN_SECURE_COOKIES=1` so sign-in cookies are only sent over HTTPS.
 
+**Behind a proxy, tell Cairn.** Every request then reaches Cairn from the proxy's address, so the sign-in limits and connection limits would treat all your users as one client. Start Cairn with `CAIRN_TRUST_PROXY=1` and have the proxy set `X-Forwarded-For` (Caddy and nginx's `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for` do); Cairn then uses the last address in that header, the one the proxy saw. Only set it when Cairn can be reached **only** through your proxy, because anyone who can reach Cairn directly could send the header themselves. Without it Cairn ignores the header and logs a warning the first time one arrives.
+
+Also let the proxy shield Cairn from slow clients: keep its client-facing timeouts short (for example `client_header_timeout 10s; client_body_timeout 30s;` in nginx), and let it hold the idle browser connections. Cairn closes a connection that sits idle for `CAIRN_IDLE_TIMEOUT` seconds (5 by default) and serves up to `CAIRN_MAX_THREADS` (256) connections at once; when they are all busy a new one waits up to `CAIRN_QUEUE_WAIT` seconds (5) and then gets a 503. Past `CAIRN_MAX_FRESH_PER_IP` (16) connections from one address that have sent nothing yet, the oldest silent one is dropped. Behind a proxy that last limit applies to the proxy's address, so raise it, or set it to `0` and let the proxy do the limiting.
+
 **Option B: Cairn serves HTTPS itself.**
 
 ```bash
@@ -240,8 +244,12 @@ Only admins can add or remove channels. Cairn accepts `https://hooks.slack.com/`
 - Passwords are hashed with PBKDF2-SHA256.
 - Session cookies are `HttpOnly` and `SameSite=Strict`, and also `Secure` when Cairn serves HTTPS or `CAIRN_SECURE_COOKIES=1` is set. With HTTPS, every response includes `Strict-Transport-Security`.
 - Writes need an `X-Cairn` header, which blocks cross-site form posts. API tokens don't need it (see [API.md](API.md#notes)).
-- After 5 failed sign-ins for one email from one IP address, further attempts for that pair are refused for 5 minutes.
-- Custom SQL checks must be a single `SELECT`.
+- After 5 failed sign-ins on one account, each further attempt waits longer (1, 2, 4 … up to 60 seconds). A browser that has signed in to that account before skips the wait. Many failures from one address slow that address down too, without locking anyone out.
+- Custom SQL checks must be a single `SELECT`, can be written only by stewards and admins, run read-only with a time limit (`CAIRN_CHECK_TIMEOUT`), and never show database values in their error messages. Value checks (patterns, ranges, allowed values) on personal or sensitive data also need a steward.
+- Approval, certification and access-request steps are checked on the server: a step can only go to someone eligible for it, nobody approves their own submission while someone else can, and only a certification run (or an admin) can certify.
+- Fields shown in the page are validated on the server, and the Content-Security-Policy blocks inline scripts, forms posting elsewhere and `<base>` tags.
+- Activity and version history can only be added to, in your own name. Comments can be changed only by their author, and notifications only by their owner.
+- Import and reset take a backup first. Manual, automatic and safety backups rotate separately.
 - Cairn refuses to use its own workspace database, or any other Cairn database, as a data source.
 - API tokens are stored as hashes, and revoking one takes effect immediately.
 - The server checks the role on every change, and the app hides controls the role can't use. Roles are listed in the [README](../README.md#roles).
@@ -279,5 +287,11 @@ Workspaces from older versions upgrade themselves on start, and nothing is delet
 | `CAIRN_MAIL_FROM` | `Cairn <cairn@localhost>` | The sender of alert email |
 | `CAIRN_DIGEST_HOUR` | `8` | The hour (UTC) the daily summary email goes out |
 | `CAIRN_DEMO_PASSWORD` | `harbor-demo` | Password for the demo sign-ins, set before the first start |
+| `CAIRN_DEMO_AUTOSEED` | `1` | The demo workspace is loaded when the server starts (needs Node.js), so the first person to sign in, whoever they are, finds it ready. `0` leaves that to the first admin's browser |
+| `CAIRN_TRUST_PROXY` | off | `1` reads the client address from `X-Forwarded-For` (only behind a proxy you control) |
+| `CAIRN_MAX_THREADS`, `CAIRN_QUEUE_WAIT` | `256`, `5` | Connections served at once; seconds a new one waits for a slot before a 503 |
+| `CAIRN_IDLE_TIMEOUT`, `CAIRN_REQUEST_TIMEOUT`, `CAIRN_HANDSHAKE_TIMEOUT` | `5`, `30`, `5` | Seconds a connection may idle between requests, stay silent mid-request, or take to finish a TLS handshake |
+| `CAIRN_MAX_FRESH_PER_IP` | `16` | Connections per address that have not yet sent a request (`0` for no limit) |
+| `CAIRN_CHECK_TIMEOUT`, `CAIRN_PREVIEW_LIMIT` | `30`, `30` | Seconds a quality check may run; check previews per person per ten minutes |
 | `ANTHROPIC_API_KEY` | none | Lets Claude write Ask Cairn's answers |
 | `HOST`, `PORT` | `127.0.0.1`, `8765` | The same as `--host` / `--port` |

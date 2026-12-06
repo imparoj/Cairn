@@ -2,16 +2,16 @@
   function stat(lbl, val, hint, cls) { return `<div class="stat"><div class="lbl">${lbl}</div><div class="val ${cls || ''}">${val}</div><div class="hint">${hint}</div></div>`; }
   function actRow(e) {
     const a = e.assetId && A(e.assetId);
-    const target = a ? `<a href="#/asset/${a.id}">${esc(a.name)}</a>` : `<b>${esc(e.assetName)}</b>`;
+    const target = a ? `<a href="#/asset/${esc(a.id)}">${esc(a.name)}</a>` : `<b>${esc(e.assetName)}</b>`;
     return `<div class="row">${avatar(e.user, true)}<div class="grow"><div><b>${esc(uname(e.user))}</b> ${esc(e.verb)} ${target}${e.detail ? ` <span class="faint">— ${esc(e.detail)}</span>` : ''}</div><div class="faint small">${ago(e.at)}</div></div></div>`;
   }
   function taskRowCompact(t) {
     const a = A(t.assetId);
-    return `<div class="row"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow"><a href="#/tasks" class="ellipsis" style="display:block;color:var(--text);font-weight:500">${esc(t.title)}</a><div class="faint small">${a ? esc(a.name) + ' · ' : ''}${ago(t.createdAt)}</div></div>${t.severity ? pill(t.severity, SEV_CLS[t.severity]) : dueLabel(t)}</div>`;
+    return `<div class="row"><span class="pill ${TASK_CLS[t.type] || 'info'}">${esc(TASK_LABEL[t.type] || t.type)}</span><div class="grow"><a href="#/tasks" class="ellipsis" style="display:block;color:var(--text);font-weight:500">${esc(t.title)}</a><div class="faint small">${a ? esc(a.name) + ' · ' : ''}${ago(t.createdAt)}</div></div>${t.severity ? pill(t.severity, SEV_CLS[t.severity]) : dueLabel(t)}</div>`;
   }
   function annCard(n, withAsset) {
     const a = A(n.assetId);
-    return `<div class="ann k-${n.kind.toLowerCase()}"><div class="ann-h">${ic('megaphone')}<b>${esc(n.title)}</b><span class="pill ${n.kind === 'Outage' ? 'bad' : n.kind === 'Change' ? 'warn' : 'info'}">${esc(n.kind)}</span></div>
+    return `<div class="ann k-${esc(n.kind.toLowerCase())}"><div class="ann-h">${ic('megaphone')}<b>${esc(n.title)}</b><span class="pill ${n.kind === 'Outage' ? 'bad' : n.kind === 'Change' ? 'warn' : 'info'}">${esc(n.kind)}</span></div>
       <div class="small">${esc(n.body)}</div><div class="faint small" style="margin-top:4px">${withAsset && a ? alink(a) + ' · ' : ''}${esc(uname(n.by))} · until ${fmtDate(n.end + 'T12:00:00')}</div></div>`;
   }
   function vHome() {
@@ -29,7 +29,7 @@
     const greet = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
     return `
     <div class="page-head"><div><h1>Workspace overview</h1><p class="sub">Governance health across ${db.domains.length} domains, ${db.products.length} data products and ${db.communities.length} communities.</p></div></div>
-    ${(db.views[db.currentUser] || []).filter(A).length ? `<div class="recent"><span class="faint small">Recently viewed</span>${db.views[db.currentUser].map(A).filter(Boolean).slice(0, 6).map((a) => `<a class="rchip" href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span></a>`).join('')}</div>` : ''}
+    ${(db.views[db.currentUser] || []).filter(A).length ? `<div class="recent"><span class="faint small">Recently viewed</span>${db.views[db.currentUser].map(A).filter(Boolean).slice(0, 6).map((a) => `<a class="rchip" href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span></a>`).join('')}</div>` : ''}
     <div class="stats">
       ${stat('Assets cataloged', db.assets.length, `${db.assets.filter((a) => a.certified).length} certified · ${db.relations.length} relations`)}
       ${stat('Glossary accepted', pct(acc / terms.length), `${acc} of ${terms.length} terms & KPIs`)}

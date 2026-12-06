@@ -34,6 +34,7 @@ Open http://localhost:8765. The demo sign-ins and their password are listed in t
 | `server/sso.py`, `server/alerts.py`, `server/access.py`, `server/manage.py` | Single sign-on, alerts, teams and access requests, admin commands |
 | `src/` | The front end, split by area |
 | `app.js` | Generated from `src/` and committed |
+| `seed.json` | The demo workspace, generated from `src/seed.js` and committed. The server reads it with plain Python |
 | `tests/` | Automated tests |
 | `docs/` | Deployment, API and feature guides |
 
@@ -45,7 +46,7 @@ The files in `src/` share one scope and are joined in file-name order, so the nu
 python3 tools/build.py
 ```
 
-and commit the result. CI runs `python3 tools/build.py --check` and fails if `app.js` is out of date.
+and commit the result. This writes both `app.js` and `seed.json` (Node.js is needed to build `seed.json`; running the server needs only Python). CI runs `python3 tools/build.py --check` and fails if either is out of date.
 
 ## Running tests
 

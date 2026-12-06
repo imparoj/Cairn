@@ -80,7 +80,7 @@ def main():
         if not args.yes and input(f'Replace the workspace in {DB} with {args.file}? Type yes: ').strip().lower() != 'yes':
             sys.exit('Nothing was changed.')
         if os.path.exists(DB):
-            Store(DB).backup(BACKUP_DIR, keep=10_000, label='before-restore')
+            Store(DB).backup(BACKUP_DIR, keep=10_000, label='before-restore', group='before-restore')
         for ext in ('-wal', '-shm'):
             if os.path.exists(DB + ext):
                 os.remove(DB + ext)
@@ -119,7 +119,7 @@ def main():
         store.audit('manage', 'account.disable_demo', '', f'{n} sign-ins')
         print(f'Turned off {n} demo sign-in{"s" if n != 1 else ""}.')
     elif args.cmd == 'backup':
-        path = store.backup(BACKUP_DIR, keep=args.keep, label='manual')
+        path = store.backup(BACKUP_DIR, keep=args.keep, label='manual', group='manual')  # manual backups rotate on their own
         store.audit('manage', 'backup.create', os.path.basename(path))
         print('Backed up to', path)
     elif args.cmd == 'list-backups':

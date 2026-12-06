@@ -23,9 +23,9 @@
   function incidentCard(t) {
     const a = A(t.assetId);
     const age = Math.max(0, Math.floor((Date.now() - new Date(t.createdAt)) / 864e5));
-    return `<div class="icard sev-${(t.severity || 'Medium').toLowerCase()}"><div class="ititle">${esc(t.title)}${t.recoveredAt && t.status === 'Open' ? ' <span class="pill ok" title="The rule passed again on its latest run">Passing again</span>' : ''}</div><div class="faint small" style="margin:4px 0 8px">${a ? alink(a) : ''}</div>
-      <div class="irow"><select class="inp sm" data-act-change="inc-sev" data-id="${t.id}" title="Severity">${opts(SEVERITIES, t.severity)}</select><select class="inp sm" data-act-change="reassign" data-id="${t.id}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select></div>
-      <div class="irow" style="margin-top:6px"><span class="faint small">${age ? age + 'd open' : 'today'}</span><span class="grow"></span>${t.stage === 'Resolved' ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${t.id}">Reopen</button>` : `<select class="inp sm" data-act-change="inc-stage" data-id="${t.id}">${opts(INC_STAGES, t.stage)}</select>`}</div>
+    return `<div class="icard sev-${esc((t.severity || 'Medium').toLowerCase())}"><div class="ititle">${esc(t.title)}${t.recoveredAt && t.status === 'Open' ? ' <span class="pill ok" title="The rule passed again on its latest run">Passing again</span>' : ''}</div><div class="faint small" style="margin:4px 0 8px">${a ? alink(a) : ''}</div>
+      <div class="irow"><select class="inp sm" data-act-change="inc-sev" data-id="${esc(t.id)}" title="Severity">${opts(SEVERITIES, t.severity)}</select><select class="inp sm" data-act-change="reassign" data-id="${esc(t.id)}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select></div>
+      <div class="irow" style="margin-top:6px"><span class="faint small">${age ? age + 'd open' : 'today'}</span><span class="grow"></span>${t.stage === 'Resolved' ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${esc(t.id)}">Reopen</button>` : `<select class="inp sm" data-act-change="inc-stage" data-id="${esc(t.id)}">${opts(INC_STAGES, t.stage)}</select>`}</div>
       ${t.rootCause ? `<div class="small" style="margin-top:8px"><b>${esc(t.resolution || '')}</b> — ${esc(t.rootCause)}</div>` : ''}</div>`;
   }
   function incidentBoard() {

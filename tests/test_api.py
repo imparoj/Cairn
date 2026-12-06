@@ -92,12 +92,14 @@ class WorkspaceAPI(unittest.TestCase):
         self.assertEqual(v.call('GET', '/api/audit')[0], 403)
         self.assertEqual(v.call('GET', '/api/accounts')[0], 403)
 
-    def test_editor_cannot_certify_but_steward_can(self):
+    def test_editor_cannot_certify_and_with_a_certification_workflow_only_an_admin_can_skip_it(self):
         e, s = self.client('tom'), self.client('marcus')
         a, rev = self.asset(e, 'tb_stgo')
         cert = dict(a, certified={'by': 'u4', 'at': '2026-12-01'})
         self.assertEqual(e.call('POST', '/api/sync', {'changes': {'assets': {'upsert': [cert]}}})[0], 403)
-        self.assertEqual(s.call('POST', '/api/sync', {'changes': {'assets': {'upsert': [dict(cert, certified={'by': 'u2', 'at': '2026-12-01'})]}}})[0], 200)
+        # the demo has an active certification workflow, so a steward goes through it; only an admin can certify directly
+        self.assertEqual(s.call('POST', '/api/sync', {'changes': {'assets': {'upsert': [dict(cert, certified={'by': 'u2', 'at': '2026-12-01'})]}}})[0], 403)
+        self.assertEqual(self.admin.call('POST', '/api/sync', {'changes': {'assets': {'upsert': [dict(cert, certified={'by': 'u1', 'at': '2026-12-01'})]}}})[0], 200)
 
     def test_conflicting_edits_are_refused(self):
         e, s = self.client('tom'), self.client('elena')

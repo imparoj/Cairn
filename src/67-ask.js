@@ -73,10 +73,10 @@
     if (t.status !== 'Open') acts = pill(t.resolution || 'Done', t.resolution === 'Rejected' || t.resolution === 'Declined' ? 'bad' : 'ok');
     else if (t.type === 'Issue') acts = `<a class="btn sm" href="#/quality?tab=incidents">Open incident</a>`;
     else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
-    else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept</button>`;
-    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
-    else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
-    return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
+    else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${esc(t.id)}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${esc(t.id)}">Accept</button>`;
+    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${esc(t.id)}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${esc(t.id)}">Approve</button>`;
+    else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${esc(t.id)}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${esc(t.id)}">Approve</button>`;
+    return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${esc(TASK_LABEL[t.type] || t.type)}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
   }
   function askCard(it) {
     const r = it.res;
@@ -96,7 +96,7 @@
         ${(f.contracts || []).length || people.length ? `<div>${(f.contracts || []).length ? `<h4>Data contracts</h4>${f.contracts.map((c) => `<div class="row">${alink(A(c.id))}<span class="grow"></span><span class="pill ${c.effect === 'breach' ? 'bad' : 'warn'}">${c.effect === 'breach' ? 'Would breach' : 'At risk'}</span></div>`).join('')}` : ''}
         ${people.length ? `<h4 style="margin-top:10px">People to tell</h4>${people.slice(0, 6).map((p) => `<div class="row">${person(p.id, true)}<span class="grow"></span><span class="faint small">${esc(p.roles.join(', '))}</span></div>`).join('')}` : ''}</div>` : ''}</div>` : ''}
       <div class="ask-foot"><span class="faint small">${r.source === 'cairn' ? 'Answered by Cairn from catalog facts' : r.source === 'local' ? 'Catalog search in this browser' : `Written by Claude (${esc(r.source)}) from catalog facts`}</span>
-        <span class="actions">${a ? `${alink(a)}<a class="btn sm" href="#/asset/${a.id}/lineage${a.type === 'Table' ? '?view=columns' : ''}">Open lineage</a>${f.counts && f.counts.impacted ? `<button class="btn sm" data-act="announce" data-id="${a.id}" data-kind="Change">${ic('megaphone')} Announce a change</button>` : ''}` : r.intent === 'privacy' ? '<a class="btn sm" href="#/policies">Open Policies & Privacy</a>' : r.intent === 'quality' ? '<a class="btn sm" href="#/quality">Open Data Quality</a>' : r.intent === 'tasks' ? '<a class="btn sm" href="#/tasks">Open Tasks</a>' : ''}</span></div></div></section>`;
+        <span class="actions">${a ? `${alink(a)}<a class="btn sm" href="#/asset/${esc(a.id)}/lineage${a.type === 'Table' ? '?view=columns' : ''}">Open lineage</a>${f.counts && f.counts.impacted ? `<button class="btn sm" data-act="announce" data-id="${esc(a.id)}" data-kind="Change">${ic('megaphone')} Announce a change</button>` : ''}` : r.intent === 'privacy' ? '<a class="btn sm" href="#/policies">Open Policies & Privacy</a>' : r.intent === 'quality' ? '<a class="btn sm" href="#/quality">Open Data Quality</a>' : r.intent === 'tasks' ? '<a class="btn sm" href="#/tasks">Open Tasks</a>' : ''}</span></div></div></section>`;
   }
   function paintConversation(scroll) {
     if (!$('#askOut')) { render(); }
@@ -143,7 +143,7 @@
       if (mine !== ASK.seq) return;
       ASK.hits = hits.slice(0, 5); ASK.sel = -1;
       if (!ASK.hits.length) { s.classList.add('hidden'); return; }
-      s.innerHTML = ASK.hits.map((a, i) => `<a href="#/asset/${a.id}" data-i="${i}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span><span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('')
+      s.innerHTML = ASK.hits.map((a, i) => `<a href="#/asset/${esc(a.id)}" data-i="${i}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span><span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('')
         + `<div class="ask-sugg-foot faint small">Press Enter to ask “${esc(t)}”</div>`;
       s.classList.remove('hidden');
     };

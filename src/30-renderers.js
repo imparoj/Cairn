@@ -1,8 +1,8 @@
   /* ---------------- small renderers ---------------- */
-  const typeBadge = (t, lg) => { const m = TYPE_META[t] || { color: '#777', abbr: '?' }; return `<span class="tb${lg ? ' lg' : ''}" style="--t:${m.color}" title="${esc(t)}">${m.abbr}</span>`; };
-  const pill = (s, cls) => `<span class="pill ${cls || STATUS_CLS[s] || 'grey'}">${esc(s)}</span>`;
+  const typeBadge = (t, lg) => { const m = TYPE_META[t] || { color: '#777', abbr: '?' }; return `<span class="tb${lg ? ' lg' : ''}" style="--t:${esc(m.color)}" title="${esc(t)}">${esc(m.abbr)}</span>`; };
+  const pill = (s, cls) => `<span class="pill ${esc(cls || STATUS_CLS[s] || 'grey')}">${esc(s)}</span>`;
   const chip = (c) => `<span class="chip ${esc(c)}">${esc(c)}</span>`;
-  const tierBadge = (t) => (t ? `<span class="tier t${t}" title="Criticality tier ${t}">T${t} · ${TIERS[t]}</span>` : '');
+  const tierBadge = (t) => { const n = [1, 2, 3, 4].includes(Number(t)) ? Number(t) : 0; return n ? `<span class="tier t${n}" title="Criticality tier ${n}">T${n} · ${esc(TIERS[n])}</span>` : ''; };
   const certBadge = (a) => (a.certified ? `<span class="cert" title="Certified by ${esc(uname(a.certified.by))} on ${fmtDate(a.certified.at)}">${ic('cert')}Certified</span>` : '');
   const scoreChip = (v) => (v == null ? '<span class="faint">—</span>' : `<span class="score ${scoreCls(v)}">${v.toFixed(1)}%</span>`);
   const initials = (n) => n.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
@@ -12,7 +12,7 @@
     return `<span class="avatar${sm ? ' sm' : ''}" style="--a:${AVATAR_COLORS[idx]}" title="${esc(u.name)}">${esc(initials(u.name))}</span>`;
   }
   const person = (uidv, sm) => { const u = U(uidv); return u ? `<span class="person">${avatar(uidv, sm)}<span>${esc(u.name)}</span></span>` : '<span class="faint">Unassigned</span>'; };
-  const alink = (a) => (a ? `<a class="alink" href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}</a>` : '<span class="faint">(deleted)</span>');
+  const alink = (a) => (a ? `<a class="alink" href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}</a>` : '<span class="faint">(deleted)</span>');
   const empty = (t) => `<div class="empty">${esc(t)}</div>`;
   function spark(vals, thr, w = 110, h = 28, color) {
     if (vals.length < 2) return '';

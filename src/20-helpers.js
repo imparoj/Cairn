@@ -78,7 +78,7 @@
     }
   }
   function touchSnapshot() {
-    if (!db || !db.kpis) return;
+    if (!db || !db.kpis || (API.on && !can('steward'))) return;
     const values = {};
     Object.keys(KPI_METRICS).forEach((m) => (values[m] = +metricValue(m).toFixed(1)));
     const last = db.snapshots[db.snapshots.length - 1];
@@ -86,6 +86,7 @@
     if (db.snapshots.length > 90) db.snapshots.shift();
   }
   function seedSnapshots() {
+    if (API.on && !can('steward')) return;  // on a server, KPI snapshots are recorded by stewards and admins (the server ignores anyone else's)
     if (db.snapshots.length) { touchSnapshot(); return; }
     const keys = Object.keys(KPI_METRICS);
     for (let w = 8; w >= 1; w--) {

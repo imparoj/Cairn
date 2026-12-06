@@ -97,14 +97,14 @@
       if (!x || x.status !== 'Pending') { render(); return; }
       if (!confirm('Withdraw this access request?')) return;
       if (x.workflow) cancelRun(x);
-      else { Object.assign(x, { status: 'Withdrawn', decidedAt: now() }); log(A(x.assetId), 'withdrew a request for access to', uname(x.requester)); }
+      else { Object.assign(x, { status: 'Withdrawn', decidedAt: now() }); log(A(x.assetId), ACCESS_LOG); }
       save(); toast('Request withdrawn'); render();
     },
     'access-provision': (el) => {
       const x = (db.access || []).find((y) => y.id === el.dataset.id), a = x && A(x.assetId);
       if (!x || !a) return;
       Object.assign(x, { provisioned: true, provisionedBy: db.currentUser, provisionedAt: now() });
-      log(a, 'provisioned access to', uname(x.requester));
+      log(a, ACCESS_LOG);
       notify([x.requester], `Your access to “${a.name}” is set up`, `#/asset/${a.id}/access`, 'outcome');
       save(); toast(`Recorded: ${uname(x.requester)}’s access is set up`); render();
     },
@@ -123,14 +123,14 @@
         status: 'Pending', createdAt: now(), decidedAt: null, decidedBy: null, expiresAt: null, provisioned: false, provisionedBy: null, provisionedAt: null, workflow: null, lastWorkflow: null, note: String(fd.get('note') || '').trim().slice(0, 2000) };
       db.access.unshift(acc);
       startWorkflow(acc, wf, 'access');
-      log(a, 'requested access to', `${acc.level} ${durationText(acc)}`);
+      log(a, ACCESS_LOG);
       save(); closeModal(); toast(acc.workflow ? `Request sent — ${acc.workflow.steps[acc.workflow.step].name} is next` : 'Request sent'); go(`#/asset/${a.id}/access`);
     },
     'access-revoke'(f) {
       const x = (db.access || []).find((y) => y.id === f.dataset.id), a = x && A(x.assetId), reason = String(new FormData(f).get('reason') || '').trim();
       if (!x || !a || !reason) return;
       Object.assign(x, { status: 'Revoked', revokedAt: now(), revokedBy: db.currentUser, revokeReason: reason });
-      log(a, 'revoked access to', `${uname(x.requester)}: ${reason}`);
+      log(a, ACCESS_LOG);
       notify([x.requester], `Your access to “${a.name}” was ended: ${reason}`, `#/asset/${a.id}/access`, 'outcome');
       save(); closeModal(); toast('Access revoked'); render();
     },

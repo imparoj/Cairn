@@ -13,6 +13,10 @@
     document.body.classList.add('server');
     try {
       let r = await api('GET', '/api/workspace');
+      if (r.empty && API.me.role !== 'admin') {  // loading the demo replaces the workspace, so only an admin can do it
+        showSetup('The workspace hasn’t been set up yet. Ask an admin to sign in first; it loads once, then everyone can use it.', 'Waiting for setup');
+        return;
+      }
       if (r.empty) {
         showSetup();
         db = migrate(window.CairnSeed());
@@ -26,6 +30,7 @@
       showSetup(`Couldn’t load the workspace: ${e.message}`);
       return;
     }
+    seedSnapshots();  // a steward or admin on a workspace that has no KPI history yet starts it (the server loads the demo without it)
     queueSync();
     startApp();
     setInterval(poll, 4000);
@@ -41,12 +46,16 @@
     window.addEventListener('hashchange', render);
     render();
   }
-  function showSetup(err) {
+  function showSetup(err, title) {
     let el = $('#setup');
     if (!el) { el = document.createElement('div'); el.id = 'setup'; document.body.appendChild(el); }
     el.className = 'login';
-    el.innerHTML = `<div class="login-card" style="text-align:center">${brandMark(40)}<h1 style="margin:10px 0 4px">${err ? 'Something went wrong' : 'Setting up your workspace'}</h1>
-      <p class="muted">${err ? esc(err) : 'Loading the demo catalog, scanning the demo databases, harvesting column lineage and running the first quality checks…'}</p>${err ? '<button class="btn primary" onclick="location.reload()">Try again</button>' : '<div class="spinner"></div>'}</div>`;
+    el.innerHTML = `<div class="login-card" style="text-align:center">${brandMark(40)}<h1 style="margin:10px 0 4px">${esc(title || (err ? 'Workspace unavailable' : 'Setting up your workspace'))}</h1>
+      <p class="muted">${err ? esc(err) : 'Loading the demo catalog, scanning the demo databases, harvesting column lineage and running the first quality checks…'}</p>${err ? '<div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-setup-retry>Try again</button><button class="btn" data-setup-signout>Sign out</button></div>' : '<div class="spinner"></div>'}</div>`;
+    const retry = el.querySelector('[data-setup-retry]');  // not an inline onclick: the page's content security policy blocks those
+    if (retry) retry.addEventListener('click', () => location.reload());
+    const out = el.querySelector('[data-setup-signout]');
+    if (out) out.addEventListener('click', () => api('POST', '/api/logout', {}).finally(() => { location.hash = ''; location.reload(); }));
   }
   function hideSetup() { const el = $('#setup'); if (el) el.remove(); }
   const brandMark = (n) => `<svg viewBox="0 0 32 32" width="${n}" height="${n}" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#0f6e6a"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#13908a"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#57b8b2"/></svg>`;

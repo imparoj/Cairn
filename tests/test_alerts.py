@@ -53,7 +53,7 @@ def sync(c, **colls):
 
 
 def notification(user, text, kind=None, href='#/home'):
-    n = {'id': uid('nt'), 'user': user, 'at': '2026-01-01T00:00:00Z', 'text': text, 'href': href, 'read': False}
+    n = {'id': uid('nt'), 'user': user, 'at': ago(seconds=1), 'text': text, 'href': href, 'read': False}
     if kind:
         n['kind'] = kind
     return n
@@ -302,9 +302,9 @@ class Slack(Base):
         self.add('ev', events=['approval', 'outcome', 'schema', 'announcement'])
         self.add('only-inc', events=['incident'])
         sync(self.admin, tasks=[task(typ='Approval', title='Approve orders ' + uid('a'), severity=None)])
-        sync(self.admin, activity=[{'id': uid('ev'), 'at': '2026-01-01T00:00:00Z', 'user': 'u1', 'assetId': 'a1', 'assetName': 'orders', 'verb': 'certified', 'detail': 'v1'}])
-        sync(self.admin, activity=[{'id': uid('ev'), 'at': '2026-01-01T00:00:00Z', 'user': 'u1', 'assetId': 'a1', 'assetName': 'edw', 'verb': 'detected a schema change in', 'detail': '2 missing'}])
-        sync(self.admin, activity=[{'id': uid('ev'), 'at': '2026-01-01T00:00:00Z', 'user': 'u1', 'assetId': 'a1', 'assetName': 'orders', 'verb': 'viewed', 'detail': ''}])
+        sync(self.admin, activity=[{'id': uid('ev'), 'at': ago(seconds=1), 'user': 'u1', 'assetId': 'a1', 'assetName': 'orders', 'verb': 'certified', 'detail': 'v1'}])
+        sync(self.admin, activity=[{'id': uid('ev'), 'at': ago(seconds=1), 'user': 'u1', 'assetId': 'a1', 'assetName': 'edw', 'verb': 'detected a schema change in', 'detail': '2 missing'}])
+        sync(self.admin, activity=[{'id': uid('ev'), 'at': ago(seconds=1), 'user': 'u1', 'assetId': 'a1', 'assetName': 'orders', 'verb': 'viewed', 'detail': ''}])
         sync(self.admin, announcements=[{'id': uid('an'), 'assetId': 'a1', 'kind': 'Notice', 'title': 'Maintenance tonight', 'body': 'Back by 9.', 'start': '2026-01-01', 'end': '2026-01-02', 'by': 'u1', 'at': '2026-01-01T00:00:00Z'}])
         self.run_step('dispatch')
         texts = [g['text'] for g in self.mock.got('ev')]
@@ -498,9 +498,9 @@ class ClientWrites(Base):
 
     def test_viewer_cannot_post_outcomes_to_slack_but_an_editor_can(self):
         self.add('out', events=['outcome', 'schema'])
-        ev = lambda who, verb, **kw: {'id': uid('ev'), 'at': '2026-01-01T00:00:00Z', 'user': who, 'assetId': 'a1', 'assetName': 'FAKE NAME', 'verb': verb, 'detail': '', **kw}
+        ev = lambda who, verb, **kw: {'id': uid('ev'), 'at': ago(seconds=1), 'user': who, 'assetId': 'a1', 'assetName': 'FAKE NAME', 'verb': verb, 'detail': '', **kw}
         sync(self.user('grace'), activity=[ev('u5', 'certified')])
-        sync(self.user('tom'), activity=[ev('u4', 'approved'), ev('u4', 'rejected', assetId='no_such_asset'), ev(None, 'rejected')])
+        sync(self.user('tom'), activity=[ev('u4', 'approved'), ev('u4', 'rejected', assetId='no_such_asset')])  # (an entry with no user is refused outright now)
         self.run_step('dispatch')
         texts = [g['text'] for g in self.mock.got('out')]
         self.assertEqual(len(texts), 1, texts)

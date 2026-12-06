@@ -87,8 +87,12 @@ class DataModel(unittest.TestCase):
         grace, sam = self.client('grace'), self.client('sam')
         w = self.ws()['workspace']
         a = next(x for x in w['assets'] if x['id'] == 'rp_exec')
-        run = {'id': 'run_t', 'wf': 'wf_cert', 'name': 'Certification', 'trigger': 'certification', 'step': 0, 'steps': [{'name': 'Check', 'assignee': 'user:u5'}], 'by': 'u2', 'history': []}
-        task = {'id': 'tk_run_t', 'type': 'Approval', 'title': 'Check', 'assetId': 'rp_exec', 'assignee': 'u5', 'status': 'Open', 'run': 'run_t', 'wfStep': 0, 'createdAt': '2026-12-03'}
+        steps = [{'id': 's1', 'name': 'Check', 'assignee': 'user:u5', 'mode': 'any'}]
+        # a run must follow the workflow that is active for the asset, so set one up that sends the check to Grace
+        wf = {'id': 'wf_t', 'name': 'Report check', 'trigger': 'certification', 'types': ['Report'], 'active': True, 'steps': steps, 'onReject': ''}
+        self.assertEqual(self.sync(self.admin, {'workflows': {'upsert': [wf]}})[0], 200)
+        run = {'id': 'run_t', 'wf': 'wf_t', 'name': 'Report check', 'trigger': 'certification', 'step': 0, 'steps': steps, 'onReject': '', 'startedAt': '2026-12-03', 'by': 'u2', 'history': []}
+        task = {'id': 'tk_run_t', 'type': 'Approval', 'title': 'Check', 'assetId': 'rp_exec', 'assignee': 'u5', 'status': 'Open', 'run': 'run_t', 'wfStep': 0, 'createdAt': '2026-12-03', 'createdBy': 'u2'}
         self.assertEqual(self.sync(self.client('marcus'), {'assets': {'upsert': [dict(a, workflow=run)]}, 'tasks': {'upsert': [task]}})[0], 200)
         decided = dict(a, workflow=None, lastWorkflow=dict(run, outcome='Approved'), certified={'by': 'u5', 'at': '2026-12-03'})
         done = dict(task, status='Done', resolution='Approved')

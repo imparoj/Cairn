@@ -27,7 +27,9 @@
     recordVersion(a, changes, op === 'approve');
     if (op === 'submit') {
       const pool = (a.reviewers && a.reviewers.length ? a.reviewers : [a.owner]).filter(Boolean);
-      const approver = pool.find((u) => u !== db.currentUser) || pool[0] || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
+      const roles = API.roles || {};  // never yourself: another reviewer, else a steward or admin, else anyone else (the server holds to the same rule)
+      const staff = db.users.find((u) => u.id !== db.currentUser && RANK[roles[u.id]] >= RANK.steward);
+      const approver = pool.find((u) => u !== db.currentUser && U(u)) || (staff && staff.id) || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
       db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `Approve “${a.name}”`, assetId: a.id, assignee: approver, status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Review the ${a.type.toLowerCase()} and approve it for enterprise use.` });
       notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id, 'approval');
     }

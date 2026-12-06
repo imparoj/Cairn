@@ -6,17 +6,30 @@ custom SQL checks must be a single SELECT.
 """
 import csv
 import io
+import math
 import os
 import re
 import sqlite3
 import statistics
+import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
+import access
 from store import new_id, now
+
+CHECK_TIMEOUT = float(os.environ.get('CAIRN_CHECK_TIMEOUT', 30))  # seconds one check may run, on every connector
+REGEX_MAX_PATTERN = 500        # characters in a regular-expression check
+REGEX_MAX_ROWS = 200_000       # values a regular-expression check looks at
+REGEX_MAX_VALUE = 2000         # characters of each value a regular expression is run against
 
 
 class ConnectorError(Exception):
     pass
+
+
+class CheckError(ConnectorError):
+    """A problem with a check that can be shown to anyone as it stands: its text is written here, never taken from the data."""
 
 
 def qi(name):
@@ -28,9 +41,47 @@ def _regexp(pattern, value):
     if value is None:
         return None
     try:
-        return 1 if re.search(pattern, str(value)) else 0
+        return 1 if re.search(pattern, str(value)[:REGEX_MAX_VALUE]) else 0
     except re.error:
         return 0
+
+
+def _open_ended(pattern, i):
+    """True if an unbounded repeat (`*`, `+`, `{n,}`) starts at position i."""
+    ch = pattern[i:i + 1]
+    return ch in ('*', '+') or (ch == '{' and re.match(r'\{\d*,\}', pattern[i:]) is not None)
+
+
+def risky_pattern(pattern):
+    """True for the shapes of regular expression that can take exponential time: a repeated group that itself repeats
+    (`(a+)+`) or offers alternatives (`(a|a)*`), and long chains of open-ended repeats. Python's `re` can't be
+    interrupted once it is running, so these are refused up front. This is a screen, not a proof."""
+    stack, i, repeats, in_class = [], 0, 0, False
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == '\\':
+            i += 2
+            continue
+        if in_class:
+            in_class = ch != ']'
+        elif ch == '[':
+            in_class = True
+        elif ch == '(':
+            stack.append({'repeat': False, 'alt': False})
+        elif ch == ')' and stack:
+            g = stack.pop()
+            if _open_ended(pattern, i + 1) and (g['repeat'] or g['alt']):
+                return True
+            if stack and g['repeat']:
+                stack[-1]['repeat'] = True
+        elif ch == '|' and stack:
+            stack[-1]['alt'] = True
+        elif _open_ended(pattern, i):
+            repeats += 1
+            if stack:
+                stack[-1]['repeat'] = True
+        i += 1
+    return repeats > 8
 
 
 # ------------------------------------------------------------------ connectors
@@ -48,7 +99,27 @@ class SQLiteSource:
         if {'accounts', 'sessions', 'items'} <= names:  # never expose a Cairn workspace (password hashes, sessions)
             self.c.close()
             raise ConnectorError('That file is a Cairn workspace database and can’t be used as a data source.')
-        self.c.create_function('REGEXP', 2, _regexp, deterministic=True)
+        self._limits()
+
+    def _limits(self):
+        """Every statement stops once the current check's time budget is spent (see budget())."""
+        self.deadline = None
+        self.c.create_function('REGEXP', 2, self._regexp, deterministic=True)
+        self.c.set_progress_handler(lambda: 1 if self.deadline is not None and time.monotonic() > self.deadline else 0, 2000)
+
+    def _regexp(self, pattern, value):
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            self.c.interrupt()
+            return 0
+        return _regexp(pattern, value)
+
+    @contextmanager
+    def budget(self, seconds):
+        self.deadline = time.monotonic() + seconds
+        try:
+            yield self
+        finally:
+            self.deadline = None
 
     def close(self):
         self.c.close()
@@ -78,8 +149,9 @@ class SQLiteSource:
             out.append({'name': r[1], 'type': ty, 'nullable': not r[3], 'pk': bool(r[5])})
         return out
 
-    def query(self, sql, params=()):
-        return self.c.execute(sql, params).fetchall()
+    def query(self, sql, params=(), limit=None):
+        cur = self.c.execute(sql, params)
+        return cur.fetchall() if limit is None else cur.fetchmany(limit)
 
 
 class CSVSource(SQLiteSource):
@@ -92,7 +164,7 @@ class CSVSource(SQLiteSource):
         if not os.path.isdir(folder):
             raise ConnectorError(f'Folder not found: {config.get("path")}')
         self.c = sqlite3.connect(':memory:')
-        self.c.create_function('REGEXP', 2, _regexp, deterministic=True)
+        self._limits()
         files = [f for f in sorted(os.listdir(folder)) if f.lower().endswith('.csv')]
         if not files:
             raise ConnectorError('No .csv files in that folder')
@@ -132,18 +204,48 @@ class PostgresSource:
             raise ConnectorError('The PostgreSQL driver is not installed on the Cairn server. Run: pip install psycopg2-binary')
         import psycopg2
         pw = os.environ.get(config.get('passwordEnv') or '', '')
+        self._args = (config, base_dir)
         self.c = psycopg2.connect(host=config.get('host', 'localhost'), port=int(config.get('port') or 5432),
-                                  dbname=config.get('database'), user=config.get('user'), password=pw, connect_timeout=8)
-        self.c.set_session(readonly=True, autocommit=True)
+                                  dbname=config.get('database'), user=config.get('user'), password=pw, connect_timeout=8,
+                                  options='-c default_transaction_read_only=on')
+        # not autocommit: every statement runs in a READ ONLY transaction that Cairn always rolls back
+        self.c.set_session(readonly=True, autocommit=False)
+        self._in_check = False
         self.schemas = [s.strip() for s in (config.get('schemas') or 'public').split(',') if s.strip()]
 
     def close(self):
         self.c.close()
 
-    def _q(self, sql, params=()):
+    def isolated(self):
+        """A second connection for one custom-SQL check, so nothing the query changes in its session can reach later checks."""
+        return PostgresSource(*self._args)
+
+    @contextmanager
+    def budget(self, seconds):
+        """One check: a read-only transaction with its own statement_timeout, rolled back whatever happens."""
+        self.c.rollback()
+        self._in_check = True
+        try:
+            cur = self.c.cursor()
+            cur.execute("SELECT set_config('statement_timeout', %s, true)", (str(int(seconds * 1000)),))
+            cur.close()
+            yield self
+        finally:
+            self._in_check = False
+            try:
+                self.c.rollback()
+            except Exception:
+                pass
+
+    def _q(self, sql, params=(), limit=None):
         cur = self.c.cursor()
-        cur.execute(sql, params)
-        return cur.fetchall()
+        try:
+            cur.execute(sql, params)
+            return cur.fetchall() if limit is None else cur.fetchmany(limit)
+        finally:
+            cur.close()
+            if not self._in_check:
+                self.c.rollback()
 
     def tables(self):
         rows = self._q('''SELECT table_schema, table_name, table_type FROM information_schema.tables
@@ -161,9 +263,9 @@ class PostgresSource:
         return [{'name': c, 'type': t.upper(), 'nullable': nl == 'YES', 'pk': False} for c, t, nl in self._q(
             'SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position', (s, n))]
 
-    def query(self, sql, params=()):
+    def query(self, sql, params=(), limit=None):
         # Cairn writes checks in one dialect; PostgreSQL spells two things differently.
-        return self._q(sql.replace(' REGEXP ', ' ~ ').replace('%', '%%').replace('?', '%s'), params)
+        return self._q(sql.replace(' REGEXP ', ' ~ ').replace('%', '%%').replace('?', '%s'), params, limit)
 
 
 KINDS = {'sqlite': SQLiteSource, 'csv': CSVSource, 'postgres': PostgresSource}
@@ -803,18 +905,60 @@ def _parse_ts(v):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def run_check(src, table, check, sensitive=False):
-    """Execute one check. Returns dict(pass=%, rows=n, failed=n, sql=str, detail=str, samples=[...])."""
-    res = _run_check(src, table, check)
-    sample_sql = res.pop('_sample', None)
-    if sample_sql and res.get('failed'):
-        if sensitive:
-            res['samplesWithheld'] = True
-        else:
-            try:
-                res['samples'] = [str(r[0])[:60] for r in src.query(*sample_sql)][:5]
-            except Exception:
-                pass
+TIMEOUT_MESSAGE = 'The check took too long and was stopped.'
+
+
+def check_error_message(e, kind=None):
+    """What anyone may be told about a check that failed. The text is chosen by the kind of error and never copies the
+    exception's own message, because that message can quote values from the data (`could not convert string to float: 'a@b.c'`)."""
+    if isinstance(e, CheckError):
+        return str(e)
+    if isinstance(e, ConnectorError):
+        return 'The source could not be opened.'
+    msg = str(e)
+    code = getattr(e, 'pgcode', None)
+    if isinstance(e, sqlite3.Error) and 'interrupted' in msg.lower() or code == '57014':
+        return TIMEOUT_MESSAGE
+    if re.match(r'(?i)no such (table|column)', msg) or code in ('42P01', '42703'):
+        return 'The table or column was not found in the source. Scan the source again.'
+    if kind == 'sql':
+        m = re.match(r'near "([^"\n]{1,40})": syntax error$', msg)
+        if m:
+            return f'The query failed: syntax error near "{m.group(1)}"'
+        if code == '42601' or msg.lower().startswith(('incomplete input', 'unrecognized token')):
+            return 'The query failed: syntax error.'
+        return 'The query failed.'
+    return 'The check could not be run.'
+
+
+def scan_error_message(e, admin=False):
+    """What to say about a source that could not be opened or scanned. An admin, who set the source up, sees what the driver said
+    (host, path, user, reason); everyone else is told only that it failed, because that text names the connection's details."""
+    if isinstance(e, ConnectorError):
+        return str(e)[:300] if admin else 'The source could not be opened. Ask an admin to check the connection.'
+    return f'The source returned an error ({type(e).__name__}).'
+
+
+def run_check(src, table, check, sensitive=False, timeout=None):
+    """Execute one check inside a time budget. Returns dict(pass=%, rows=n, failed=n, sql=str, detail=str, samples=[...]).
+    Custom SQL gets a connection of its own where the connector supports it (PostgreSQL)."""
+    timeout = CHECK_TIMEOUT if timeout is None else timeout
+    own = src.isolated() if check.get('kind') == 'sql' and hasattr(src, 'isolated') else None
+    try:
+        with (own or src).budget(timeout) as s:
+            res = _run_check(s, table, check)
+            sample_sql = res.pop('_sample', None)
+            if sample_sql and res.get('failed'):
+                if sensitive:
+                    res['samplesWithheld'] = True
+                else:
+                    try:
+                        res['samples'] = [str(r[0])[:60] for r in s.query(*sample_sql)][:5]
+                    except Exception:
+                        pass
+    finally:
+        if own:
+            own.close()
     return res
 
 
@@ -823,7 +967,7 @@ def _run_check(src, table, check):
     ref = tref(src, table)
     col = qi(check['column']) if check.get('column') else None
     if kind in ('not_null', 'unique', 'regex', 'range', 'allowed') and not col:
-        raise ConnectorError('This check needs a column')
+        raise CheckError('This check needs a column')
     sample = None
     if kind == 'not_null':
         sql = f'SELECT COUNT(*), COUNT(*) - COUNT({col}) FROM {ref}'
@@ -833,9 +977,20 @@ def _run_check(src, table, check):
         total, bad = src.query(sql)[0]
         sample = (f'SELECT {col} FROM {ref} WHERE {col} IS NOT NULL GROUP BY {col} HAVING COUNT(*) > 1 LIMIT 5', ())
     elif kind == 'regex':
-        sql = f'SELECT COUNT({col}), SUM(CASE WHEN {col} REGEXP ? THEN 0 ELSE 1 END) FROM {ref} WHERE {col} IS NOT NULL'
-        total, bad = src.query(sql, (check.get('pattern') or '.*',))[0]
-        sample = (f'SELECT DISTINCT {col} FROM {ref} WHERE {col} IS NOT NULL AND NOT ({col} REGEXP ?) LIMIT 5', (check.get('pattern') or '.*',))
+        pattern = check.get('pattern') or '.*'
+        if not isinstance(pattern, str) or len(pattern) > REGEX_MAX_PATTERN:
+            raise CheckError(f'A pattern can be at most {REGEX_MAX_PATTERN} characters long')
+        try:
+            re.compile(pattern)
+        except re.error:
+            raise CheckError('That pattern is not a valid regular expression')
+        if risky_pattern(pattern):
+            raise CheckError('That pattern could take too long to run (a repeat inside a repeat, or many open-ended repeats). Simplify it.')
+        look = f'SELECT {col} AS v FROM {ref} WHERE {col} IS NOT NULL LIMIT {REGEX_MAX_ROWS}'  # a cap on the rows a pattern is run against
+        sql = f'SELECT COUNT(v), SUM(CASE WHEN v REGEXP ? THEN 0 ELSE 1 END) FROM ({look}) AS t'
+        total, bad = src.query(sql, (pattern,))[0]
+        sample = (f'SELECT DISTINCT v FROM ({look}) AS t WHERE NOT (v REGEXP ?) LIMIT 5', (pattern,))
+        capped = int(total or 0) >= REGEX_MAX_ROWS
     elif kind == 'range':
         lo, hi = _bound(check.get('min')), _bound(check.get('max'))
         cond, params = [], []
@@ -846,14 +1001,14 @@ def _run_check(src, table, check):
             cond.append(f'{col} > ?')
             params.append(hi)
         if not cond:
-            raise ConnectorError('Set a minimum or maximum')
+            raise CheckError('Set a minimum or maximum')
         sql = f'SELECT COUNT({col}), SUM(CASE WHEN {" OR ".join(cond)} THEN 1 ELSE 0 END) FROM {ref} WHERE {col} IS NOT NULL'
         total, bad = src.query(sql, tuple(params))[0]
         sample = (f'SELECT DISTINCT {col} FROM {ref} WHERE {" OR ".join(cond)} LIMIT 5', tuple(params))
     elif kind == 'allowed':
         vals = [v.strip() for v in str(check.get('values') or '').split(',') if v.strip()]
         if not vals:
-            raise ConnectorError('List the allowed values')
+            raise CheckError('List the allowed values')
         sql = f'SELECT COUNT({col}), SUM(CASE WHEN {col} IN ({",".join("?" * len(vals))}) THEN 0 ELSE 1 END) FROM {ref} WHERE {col} IS NOT NULL'
         total, bad = src.query(sql, tuple(vals))[0]
         sample = (f'SELECT DISTINCT {col} FROM {ref} WHERE {col} IS NOT NULL AND {col} NOT IN ({",".join("?" * len(vals))}) LIMIT 5', tuple(vals))
@@ -876,15 +1031,21 @@ def _run_check(src, table, check):
     elif kind == 'sql':
         sql = (check.get('sql') or '').strip().rstrip(';')
         if not re.match(r'(?is)^\s*(select|with)\b', sql) or ';' in sql:
-            raise ConnectorError('Custom checks must be a single SELECT statement')
-        row = src.query(sql)[0]
-        val = float(row[0]) if row and row[0] is not None else 0.0
+            raise CheckError('Custom checks must be a single SELECT statement')
+        rows = src.query(sql, limit=1)
+        try:
+            val = float(rows[0][0]) if rows and rows[0] and rows[0][0] is not None else 0.0
+            if not math.isfinite(val):
+                raise ValueError
+        except (ValueError, TypeError, OverflowError):
+            raise CheckError('The query must return a single number between 0 and 100')
         return {'pass': round(max(0.0, min(100.0, val)), 2), 'rows': None, 'failed': None, 'sql': sql, 'detail': 'Custom SQL score'}
     else:
-        raise ConnectorError('Unknown check type')
+        raise CheckError('Unknown check type')
     total, bad = int(total or 0), int(bad or 0)
     pct = 100.0 if total == 0 else round(100 * (total - bad) / total, 2)
-    return {'pass': pct, 'rows': total, 'failed': bad, 'sql': sql, 'detail': f'{bad:,} of {total:,} rows fail', '_sample': locals().get('sample')}
+    detail = f'{bad:,} of {total:,} rows fail' + (f' (checked the first {REGEX_MAX_ROWS:,} rows)' if locals().get('capped') else '')
+    return {'pass': pct, 'rows': total, 'failed': bad, 'sql': sql, 'detail': detail, '_sample': locals().get('sample')}
 
 
 def rule_target(rule, assets):
@@ -897,8 +1058,12 @@ def rule_target(rule, assets):
 
 
 def run_quality(store, base_dir, actor, rule_ids=None):
-    ws = store.collections(['assets', 'rules', 'tasks'])
+    ws = store.collections(['assets', 'rules', 'tasks', 'relations'])
     assets = {a['id']: a for a in ws['assets']}
+    contains = {}
+    for rel in ws['relations']:
+        if rel.get('type') == 'contains':
+            contains.setdefault(rel.get('source'), []).append(rel.get('target'))
     conns = {c['id']: c for c in store.connections()}
     open_srcs, results = {}, []
     up_rules, new_tasks, notifs, activity, rec_tasks = [], [], [], [], []
@@ -923,11 +1088,12 @@ def run_quality(store, base_dir, actor, rule_ids=None):
                 if cid not in open_srcs:
                     open_srcs[cid] = open_source(conns[cid], base_dir)
                 a0 = assets.get(r['assetId']) or {}
-                sens = bool(set(a0.get('classifications') or []) & {'PII', 'Sensitive'}) or bool(SENSITIVE_NAME.search(spec.get('column') or ''))
+                sens = access.target_sensitive(r['assetId'], assets, contains) or bool(SENSITIVE_NAME.search(spec.get('column') or ''))  # no samples of personal data
                 res = run_check(open_srcs[cid], table, spec, sensitive=sens)
             except Exception as e:
-                results.append({'rule': r['id'], 'name': r['name'], 'status': 'error', 'error': str(e)[:300]})
-                r = dict(r, lastError={'at': stamp, 'message': str(e)[:300]})
+                msg = check_error_message(e, spec.get('kind'))  # never the exception's own text: it can quote values from the data
+                results.append({'rule': r['id'], 'name': r['name'], 'status': 'error', 'error': msg})
+                r = dict(r, lastError={'at': stamp, 'message': msg})
                 up_rules.append(r)
                 continue
             was_passing = (r['results'][-1]['pass'] >= r['threshold']) if r.get('results') else True

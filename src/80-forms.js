@@ -12,16 +12,16 @@
     if (isNew && !a.domainId) a.domainId = suggestDomain(a.type);
     const parent = isNew ? null : parentOf(a.id);
     const containers = db.assets.filter((x) => ['Database', 'Table', 'Business Term', 'KPI'].includes(x.type) && x.id !== a.id).sort(byName);
-    openModal(`<form data-form="asset" data-id="${isNew ? '' : a.id}" class="mform">
+    openModal(`<form data-form="asset" data-id="${isNew ? '' : esc(a.id)}" class="mform">
       <h2>${isNew ? 'Create asset' : 'Edit asset'}</h2>
       <label>Name<input name="name" required maxlength="160" value="${esc(a.name)}"></label>
       <div class="row2"><label>Type<select name="type">${opts(Object.keys(TYPE_META), a.type)}</select></label><label>Domain<select name="domainId">${domainOpts(a.domainId)}</select></label></div>
-      <div class="row2">${isNew ? `<label>Initial status<select name="status">${opts(['Candidate', 'Accepted'], 'Candidate')}</select></label>` : ''}<label>Criticality<select name="tier">${tierOpts(a.tier || '')}</select></label></div>
+      <div class="row2">${isNew ? `<label>Initial status<select name="status">${opts(can('steward') ? ['Candidate', 'Accepted'] : ['Candidate'], 'Candidate')}</select></label>` : ''}<label>Criticality<select name="tier">${tierOpts(a.tier || '')}</select></label></div>
       <label>Part of / broader term <span class="faint">(optional)</span><select name="parent"><option value="">— none —</option>${opts(containers.map((x) => [x.id, `${x.type}: ${x.name}`]), parent ? parent.id : '')}</select></label>
       <label>Definition / description<textarea name="description" rows="4">${esc(a.description)}</textarea></label>
       <div class="row2"><label>Owner<select name="owner">${userOpts(a.owner, true)}</select></label><label>Steward<select name="steward">${userOpts(a.steward, true)}</select></label></div>
       ${(db.teams || []).length || a.ownerTeam ? `<label>Owning team <span class="faint">(optional)</span><select name="ownerTeam"><option value="">— No team —</option>${opts((db.teams || []).map((x) => [x.id, x.name]), a.ownerTeam || '')}</select></label>` : ''}
-      <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${u.id}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
+      <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${esc(u.id)}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
       <fieldset><legend>Classification</legend>${CLASSIFICATIONS.map((c) => `<label class="chk"><input type="checkbox" name="cls" value="${c}" ${a.classifications.includes(c) ? 'checked' : ''}> ${c}</label>`).join('')}</fieldset>
       <div class="attr-slot">${attrFieldsHtml(a.type, a.attrs)}</div>
       <label>Other attributes <span class="faint">(one per line — key: value)</span><textarea name="attrs" rows="3" placeholder="Retention: 7 years">${esc(Object.entries(a.attrs || {}).filter(([k]) => !attrDefs(a.type).some((d) => d.label === k)).map(([k, v]) => k + ': ' + v).join('\n'))}</textarea></label>
@@ -30,7 +30,7 @@
   function relForm(a, kind) {
     const choices = Object.entries(REL).flatMap(([t, m]) => [...(relAllowed(m, a, 'out') ? [[`${t}|out`, `${a.name} ${m.fwd} …`]] : []), ...(t === 'related' || !relAllowed(m, a, 'in') ? [] : [[`${t}|in`, `${a.name} ${m.rev} …`]])]);
     const sel = choices.some((c) => c[0] === kind) ? kind : (choices.find((c) => c[0] === 'related|out') || choices[0])[0];
-    openModal(`<form data-form="rel" data-id="${a.id}" class="mform"><h2>Add relation</h2>
+    openModal(`<form data-form="rel" data-id="${esc(a.id)}" class="mform"><h2>Add relation</h2>
       <label>Relation<select name="kind">${opts(choices, sel)}</select></label>
       <label>Asset<select name="target" required>${relTargets(a, sel)}</select></label>${mActions('Add relation')}</form>`);
   }
@@ -39,7 +39,7 @@
     return assetOpts(a.id, '', (x) => !rt || relTargetOk(rt, x, dir));
   }
   function ruleForm(a) {
-    openModal(`<form data-form="rule" data-id="${a.id}" class="mform"><h2>New data quality rule</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
+    openModal(`<form data-form="rule" data-id="${esc(a.id)}" class="mform"><h2>New data quality rule</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
       <label>Rule name<input name="name" required placeholder="e.g. postal_code matches country format"></label>
       <div class="row2"><label>Dimension<select name="dimension">${opts(DIMENSIONS)}</select></label><label>Pass threshold (%)<input name="threshold" type="number" min="0" max="100" step="any" value="98"></label></div>
       ${API.on ? checkFields(a) : '<label>Check expression <span class="faint">(documentation only)</span><textarea name="expr" rows="2" placeholder="share of rows where email matches the address pattern"></textarea></label>'}${mActions('Create rule')}</form>`);
@@ -47,18 +47,18 @@
   }
   function issueForm(a) {
     const sev = a.tier === 1 ? 'Critical' : a.tier === 2 ? 'High' : 'Medium';
-    openModal(`<form data-form="issue" data-id="${a.id}" class="mform"><h2>Report a data incident</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
+    openModal(`<form data-form="issue" data-id="${esc(a.id)}" class="mform"><h2>Report a data incident</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
       <label>Summary<input name="title" required placeholder="What's wrong?"></label>
       <label>Details<textarea name="note" rows="3"></textarea></label>
       <div class="row2"><label>Severity<select name="severity">${opts(SEVERITIES, sev)}</select></label><label>Assign to<select name="assignee">${userOpts(a.steward || a.owner || db.currentUser)}</select></label></div>${mActions('Open incident')}</form>`);
   }
   function resolveForm(t) {
-    openModal(`<form data-form="resolve" data-id="${t.id}" class="mform"><h2>Resolve incident</h2><p class="muted" style="margin:-6px 0 0">${esc(t.title)}</p>
+    openModal(`<form data-form="resolve" data-id="${esc(t.id)}" class="mform"><h2>Resolve incident</h2><p class="muted" style="margin:-6px 0 0">${esc(t.title)}</p>
       <label>Resolution<select name="resolution">${opts(RESOLUTIONS)}</select></label>
       <label>Root cause<textarea name="rootCause" rows="3" required placeholder="What caused it, and what changed to fix it?"></textarea></label>${mActions('Resolve')}</form>`);
   }
   function announceForm(a, kind) {
-    openModal(`<form data-form="announce" data-id="${a.id}" class="mform"><h2>Post an announcement</h2><p class="muted" style="margin:-6px 0 0">Shown on <b>${esc(a.name)}</b> and on everyone's home page while active.</p>
+    openModal(`<form data-form="announce" data-id="${esc(a.id)}" class="mform"><h2>Post an announcement</h2><p class="muted" style="margin:-6px 0 0">Shown on <b>${esc(a.name)}</b> and on everyone's home page while active.</p>
       <div class="row2"><label>Type<select name="kind">${opts(ANN_KINDS, kind || 'Notice')}</select></label><span></span></div>
       <label>Title<input name="title" required maxlength="120"></label>
       <label>Details<textarea name="body" rows="3" required></textarea></label>
@@ -67,32 +67,32 @@
   function productForm(p) {
     const isNew = !p;
     p = p || { name: '', description: '', communityId: db.communities[0].id, owner: db.currentUser, stage: 'Ideation', consumers: '' };
-    openModal(`<form data-form="product" data-id="${isNew ? '' : p.id}" class="mform"><h2>${isNew ? 'New data product' : 'Edit data product'}</h2>
+    openModal(`<form data-form="product" data-id="${isNew ? '' : esc(p.id)}" class="mform"><h2>${isNew ? 'New data product' : 'Edit data product'}</h2>
       <label>Name<input name="name" required value="${esc(p.name)}"></label>
       <label>Purpose<textarea name="description" rows="3">${esc(p.description)}</textarea></label>
       <div class="row2"><label>Community<select name="communityId">${opts(db.communities.map((c) => [c.id, c.name]), p.communityId)}</select></label><label>Lifecycle stage<select name="stage">${opts(PRODUCT_STAGES, p.stage)}</select></label></div>
       <div class="row2"><label>Owner<select name="owner">${userOpts(p.owner)}</select></label><label>Consumers<input name="consumers" value="${esc(p.consumers)}" placeholder="Who relies on it?"></label></div>${mActions(isNew ? 'Create' : 'Save')}</form>`);
   }
   function productAssetForm(p, assetId) {
-    if (p) openModal(`<form data-form="product-asset" data-id="${p.id}" class="mform"><h2>Add asset to ${esc(p.name)}</h2><label>Asset<select name="asset" required>${assetOpts(null, null, (a) => !p.assets.includes(a.id))}</select></label>${mActions('Add')}</form>`);
-    else openModal(`<form data-form="product-asset" data-asset="${assetId}" class="mform"><h2>Add to a data product</h2>${db.products.length ? `<label>Data product<select name="product">${opts(db.products.map((x) => [x.id, x.name]))}</select></label>${mActions('Add')}` : `<p class="muted">No data products exist yet. Create one from Domains & Products.</p><div class="m-actions"><button type="button" class="btn" data-act="close-modal">Close</button></div>`}</form>`);
+    if (p) openModal(`<form data-form="product-asset" data-id="${esc(p.id)}" class="mform"><h2>Add asset to ${esc(p.name)}</h2><label>Asset<select name="asset" required>${assetOpts(null, null, (a) => !p.assets.includes(a.id))}</select></label>${mActions('Add')}</form>`);
+    else openModal(`<form data-form="product-asset" data-asset="${esc(assetId)}" class="mform"><h2>Add to a data product</h2>${db.products.length ? `<label>Data product<select name="product">${opts(db.products.map((x) => [x.id, x.name]))}</select></label>${mActions('Add')}` : `<p class="muted">No data products exist yet. Create one from Domains & Products.</p><div class="m-actions"><button type="button" class="btn" data-act="close-modal">Close</button></div>`}</form>`);
   }
   function contractForm(a) {
     const c = a.contract || { requiredColumns: [], freshnessHours: 24, minQuality: 98, terms: '', owner: a.owner || db.currentUser };
     const cols = childrenOf(a.id).filter((x) => x.type === 'Column').sort(byName);
-    openModal(`<form data-form="contract" data-id="${a.id}" class="mform"><h2>${a.contract ? 'Edit' : 'Create'} data contract</h2><p class="muted" style="margin:-6px 0 0">For <b>${esc(a.name)}</b></p>
-      <fieldset><legend>Guaranteed columns</legend>${cols.map((x) => `<label class="chk"><input type="checkbox" name="cols" value="${x.id}" ${c.requiredColumns.includes(x.id) ? 'checked' : ''}> ${esc(x.name.split('.').pop())}</label>`).join('') || '<span class="faint small">No columns cataloged for this table.</span>'}</fieldset>
-      <div class="row2"><label>Freshness (max hours)<input type="number" name="freshness" min="0.1" step="any" value="${c.freshnessHours}" required></label><label>Minimum quality (%)<input type="number" name="minQuality" min="0" max="100" step="any" value="${c.minQuality}" required></label></div>
+    openModal(`<form data-form="contract" data-id="${esc(a.id)}" class="mform"><h2>${a.contract ? 'Edit' : 'Create'} data contract</h2><p class="muted" style="margin:-6px 0 0">For <b>${esc(a.name)}</b></p>
+      <fieldset><legend>Guaranteed columns</legend>${cols.map((x) => `<label class="chk"><input type="checkbox" name="cols" value="${esc(x.id)}" ${c.requiredColumns.includes(x.id) ? 'checked' : ''}> ${esc(x.name.split('.').pop())}</label>`).join('') || '<span class="faint small">No columns cataloged for this table.</span>'}</fieldset>
+      <div class="row2"><label>Freshness (max hours)<input type="number" name="freshness" min="0.1" step="any" value="${esc(c.freshnessHours)}" required></label><label>Minimum quality (%)<input type="number" name="minQuality" min="0" max="100" step="any" value="${esc(c.minQuality)}" required></label></div>
       <label>Contract owner<select name="owner">${userOpts(c.owner)}</select></label>
       <label>Terms of use<textarea name="terms" rows="3" placeholder="Who may use this data, and for what?">${esc(c.terms)}</textarea></label>${mActions(a.contract ? 'Save contract' : 'Create contract')}</form>`);
   }
   function suggestForm(a) {
-    openModal(`<form data-form="suggest" data-id="${a.id}" class="mform"><h2>Suggest a change</h2><p class="muted" style="margin:-6px 0 0">Your proposal goes to ${esc(uname(a.steward || a.owner))} for review. Nothing changes until they accept it.</p>
+    openModal(`<form data-form="suggest" data-id="${esc(a.id)}" class="mform"><h2>Suggest a change</h2><p class="muted" style="margin:-6px 0 0">Your proposal goes to ${esc(uname(a.steward || a.owner))} for review. Nothing changes until they accept it.</p>
       <label>Proposed ${isBiz(a) ? 'definition' : 'description'}<textarea name="proposed" rows="5" required>${esc(a.description)}</textarea></label>
       <label>Why? <span class="faint">(optional)</span><input name="reason" placeholder="e.g. aligns with finance’s definition"></label>${mActions('Send suggestion')}</form>`);
   }
   function kpiForm(k) {
-    openModal(`<form data-form="kpi" data-id="${k.id}" class="mform"><h2>${esc(KPI_METRICS[k.metric][0])}</h2><p class="muted" style="margin:-6px 0 0">${esc(KPI_METRICS[k.metric][1])}</p><label>Target (%)<input type="number" name="target" min="0" max="100" step="any" value="${k.target}" required></label>${mActions('Save target')}</form>`);
+    openModal(`<form data-form="kpi" data-id="${esc(k.id)}" class="mform"><h2>${esc(KPI_METRICS[k.metric][0])}</h2><p class="muted" style="margin:-6px 0 0">${esc(KPI_METRICS[k.metric][1])}</p><label>Target (%)<input type="number" name="target" min="0" max="100" step="any" value="${esc(k.target)}" required></label>${mActions('Save target')}</form>`);
   }
   function simpleForm(kind) {
     if (kind === 'domain') openModal(`<form data-form="domain" class="mform"><h2>New domain</h2><label>Name<input name="name" required></label><div class="row2"><label>Type<select name="type">${opts(DOMAIN_TYPES)}</select></label><label>Community<select name="communityId">${opts(db.communities.map((c) => [c.id, c.name]))}</select></label></div>${mActions('Create')}</form>`);

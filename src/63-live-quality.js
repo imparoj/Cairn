@@ -17,14 +17,14 @@
     const linked = !!(a.source || (a.type === 'Column' && parentOf(a.id) && parentOf(a.id).source));
     return `<fieldset class="ck"><legend>Check that runs against the source</legend>
       ${linked ? '' : '<p class="faint small" style="margin:0">This asset isn’t linked to a scanned source yet, so checks can’t run. You can still save a manual rule.</p>'}
-      <label>What to check<select name="ckind"><option value="">Manual — no automated check</option>${opts(Object.entries(CHECK_KINDS), linked ? (a.type === 'Column' ? 'not_null' : 'row_count') : '')}</select></label>
+      <label>What to check<select name="ckind"><option value="">Manual — no automated check</option>${opts(Object.entries(CHECK_KINDS).filter(([k]) => k !== 'sql' || can('steward')), linked ? (a.type === 'Column' ? 'not_null' : 'row_count') : '')}</select></label>
       <label data-f="col">Column${a.type === 'Column' ? `<input value="${esc(a.name.split('.').pop())}" disabled>` : `<select name="ccol">${opts(cols)}</select>`}</label>
       <label data-f="pattern">Regular expression<input name="cpattern" placeholder="^[A-Z]{2}$"></label>
       <div class="row2" data-f="min"><label>Minimum<input name="cmin" placeholder="e.g. 0, 1900-01-01, today-13y"></label><label data-f="max">Maximum<input name="cmax" placeholder="e.g. 1000, today"></label></div>
       <label data-f="values">Allowed values (comma-separated)<input name="cvalues" placeholder="web, app, store"></label>
       <label data-f="hours">Maximum age (hours)<input name="chours" type="number" step="any" min="0.1" value="24"></label>
       <label data-f="sql">SQL returning one number from 0 to 100<textarea name="csql" rows="3" placeholder="SELECT 100.0 * SUM(amount >= 0) / COUNT(*) FROM &quot;sales.orders&quot;"></textarea></label>
-      <div class="ck-test"><button type="button" class="btn sm" data-act="test-check" data-id="${a.id}">${ic('play')} Test against the source</button><span class="ck-result small"></span></div></fieldset>`;
+      <div class="ck-test"><button type="button" class="btn sm" data-act="test-check" data-id="${esc(a.id)}">${ic('play')} Test against the source</button><span class="ck-result small"></span></div></fieldset>`;
   }
   function syncCheckFields(f) {
     if (!f || !f.ckind) return;

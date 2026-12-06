@@ -302,7 +302,7 @@ def access_routes(store, check_changes, acct, verb, parts, q, data):
                              'notifications': {'upsert': [{'id': new_id('nt'), 'user': item['requester'], 'at': ts, 'read': False, 'kind': 'outcome', 'href': f'#/asset/{item.get("assetId")}/access',
                                                            'text': f'Your access to {asset.get("name") or "an asset"} is set up'}]},
                              'activity': {'upsert': [{'id': new_id('ev'), 'at': ts, 'user': me, 'assetId': item.get('assetId'), 'assetName': asset.get('name') or '',
-                                                      'verb': 'provisioned access to', 'detail': 'via the API'}]}}
+                                                      'verb': access.GENERIC_ACCESS_VERB, 'detail': ''}]}}
                     check_changes(acct, batch, {'access': store.item_revs(c, 'access', [item['id']])})
                     store.write(batch, me, c)
             store.flush_hooks()

@@ -122,7 +122,8 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability,
 | `index.html`, `styles.css` | The app shell and styles |
 | `src/` | The app's code, split by area |
 | `app.js` | Built from `src/` (don't edit by hand) |
-| `tools/build.py` | Builds `app.js` |
+| `seed.json` | The demo workspace the server loads on first run (built from `src/`; no Node needed to run it) |
+| `tools/build.py` | Builds `app.js` and `seed.json` |
 | `seed.js` | Demo catalog for a fictional company, Harbor Outfitters |
 | `defaults.js` | Default data model and workflows (shared by the app and server) |
 | `server/server.py` | HTTP server, sign-in, role checks, API |

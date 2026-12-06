@@ -498,7 +498,9 @@ def find_answer(g, store, question, types):
 
 
 def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None, role='viewer'):
-    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity', 'teams', 'access'])
+    ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity', 'teams', 'access', 'workflows'])
+    names = access.access_run_names(ws['workflows'])
+    ws['activity'] = [access.generic_activity(e, names) for e in ws['activity']]  # the same feed everyone sees: access events say only that access changed
     ws['access'] = access.visible(ws['access'], user_id, role, {a['id']: a for a in ws['assets']}, {x['id']: x for x in ws['teams']}, ws['tasks'])  # the same rule as the workspace
     g = Graph(ws)
     question = (question or '').strip()[:500]

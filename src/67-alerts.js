@@ -30,12 +30,12 @@
   const slackRowHtml = (d) => `<div class="row${d.active ? '' : ' off'}"><div class="grow" style="min-width:0"><b>${esc(d.name)}</b>
       <div class="faint small ellipsis"><code>${esc(d.url)}</code>${d.last ? ` · last message ${d.last.status === 'sent' ? 'sent' : d.last.status === 'failed' ? 'failed' : 'queued'} ${ago(d.last.at)}` : ''}</div>
       <div class="chips" style="margin-top:4px">${d.events.map((e) => `<span class="chip">${esc(ALERT_EVENT_LABEL[e] || e)}</span>`).join('')}${d.events.includes('incident') && d.min_severity !== 'Low' ? `<span class="chip">${esc(d.min_severity)} and above</span>` : ''}</div></div>
-      <label class="chk small"><input type="checkbox" data-act-change="slack-active" data-id="${d.id}" ${d.active ? 'checked' : ''}> On</label>
-      <button class="btn sm ghost" data-act="slack-test" data-id="${d.id}">Send test</button><button class="btn sm ghost" data-act="slack-edit" data-id="${d.id}">Edit</button><button class="btn sm ghost danger" data-act="slack-del" data-id="${d.id}">Remove</button></div>`;
+      <label class="chk small"><input type="checkbox" data-act-change="slack-active" data-id="${esc(d.id)}" ${d.active ? 'checked' : ''}> On</label>
+      <button class="btn sm ghost" data-act="slack-test" data-id="${esc(d.id)}">Send test</button><button class="btn sm ghost" data-act="slack-edit" data-id="${esc(d.id)}">Edit</button><button class="btn sm ghost danger" data-act="slack-del" data-id="${esc(d.id)}">Remove</button></div>`;
   function deliveriesHtml(list) {
     return list.map((x) => {
       const cls = x.status === 'sent' ? 'ok' : x.status === 'failed' ? 'bad' : 'grey', label = x.status === 'pending' ? (x.attempts ? 'Retrying' : 'Queued') : x.status === 'sent' ? 'Sent' : 'Failed';
-      const subj = x.preview ? `<button class="linkish" data-act="mail-preview" data-id="${x.id}">${esc(x.subject)}</button>` : esc(x.subject);
+      const subj = x.preview ? `<button class="linkish" data-act="mail-preview" data-id="${esc(x.id)}">${esc(x.subject)}</button>` : esc(x.subject);
       return `<div class="row"><span class="chip delivery-ch">${x.channel === 'slack' ? 'Slack' : 'Email'}</span><div class="grow" style="min-width:0"><div class="ellipsis">${subj}</div>
         <div class="faint small ellipsis">${esc(x.target || '')} · ${ago(x.sent_at || x.created_at)}${x.last_error ? ` · <span class="bad">${esc(x.last_error)}</span>` : ''}</div></div>${pill(label, cls)}</div>`;
     }).join('') || empty('Nothing sent yet.');
@@ -52,7 +52,7 @@
   }
   function slackForm(d) {
     const ev = d ? d.events : ['incident', 'approval'];
-    openModal(`<form data-form="slack" ${d ? `data-id="${d.id}"` : ''} class="mform"><h2>${d ? 'Edit Slack channel' : 'Add Slack channel'}</h2>
+    openModal(`<form data-form="slack" ${d ? `data-id="${esc(d.id)}"` : ''} class="mform"><h2>${d ? 'Edit Slack channel' : 'Add Slack channel'}</h2>
       <label>Name<input name="name" required maxlength="80" value="${esc(d ? d.name : '')}" placeholder="e.g. #data-incidents"></label>
       <label>Webhook URL<input name="url" type="text" autocomplete="off" ${d ? '' : 'required'} placeholder="${d ? esc(d.url) + ' (leave blank to keep)' : 'https://hooks.slack.com/services/…'}"><span class="faint small">In Slack: Apps → Incoming Webhooks → Add to a channel, then paste the URL here.</span></label>
       <fieldset class="mchoice"><legend>Send to this channel</legend>${ALERT_EVENTS.map(([k, l]) => `<label class="chk"><input type="checkbox" name="events" value="${k}" ${ev.includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset>

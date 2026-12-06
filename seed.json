@@ -1,0 +1,2247 @@
+{
+ "version": 3,
+ "currentUser": "u1",
+ "users": [
+  {
+   "id": "u1",
+   "name": "Priya Raman",
+   "role": "Chief Data Officer"
+  },
+  {
+   "id": "u2",
+   "name": "Marcus Bell",
+   "role": "Data Steward · Finance"
+  },
+  {
+   "id": "u3",
+   "name": "Elena Ortiz",
+   "role": "Data Steward · Customer"
+  },
+  {
+   "id": "u4",
+   "name": "Tom Okafor",
+   "role": "Data Engineer"
+  },
+  {
+   "id": "u5",
+   "name": "Grace Lin",
+   "role": "BI Analyst"
+  },
+  {
+   "id": "u6",
+   "name": "Sam Whitaker",
+   "role": "Privacy Officer"
+  }
+ ],
+ "communities": [
+  {
+   "id": "cm_fin",
+   "name": "Finance",
+   "description": "Revenue, margin and financial reporting definitions."
+  },
+  {
+   "id": "cm_cus",
+   "name": "Customer",
+   "description": "Customer identity, profile and engagement data."
+  },
+  {
+   "id": "cm_sal",
+   "name": "Sales & Marketing",
+   "description": "Orders, commercial performance and campaign metrics."
+  },
+  {
+   "id": "cm_gov",
+   "name": "Data Office",
+   "description": "Enterprise data platforms, privacy and reference data."
+  }
+ ],
+ "domains": [
+  {
+   "id": "dm_cg",
+   "name": "Customer Glossary",
+   "type": "Glossary",
+   "communityId": "cm_cus"
+  },
+  {
+   "id": "dm_fg",
+   "name": "Finance Glossary",
+   "type": "Glossary",
+   "communityId": "cm_fin"
+  },
+  {
+   "id": "dm_sg",
+   "name": "Sales Metrics",
+   "type": "Glossary",
+   "communityId": "cm_sal"
+  },
+  {
+   "id": "dm_crm",
+   "name": "CRM (PostgreSQL)",
+   "type": "Physical Data Dictionary",
+   "communityId": "cm_cus"
+  },
+  {
+   "id": "dm_edw",
+   "name": "Enterprise Warehouse",
+   "type": "Physical Data Dictionary",
+   "communityId": "cm_gov"
+  },
+  {
+   "id": "dm_bi",
+   "name": "BI Reports",
+   "type": "Report Catalog",
+   "communityId": "cm_sal"
+  },
+  {
+   "id": "dm_pol",
+   "name": "Privacy & Retention",
+   "type": "Policy Set",
+   "communityId": "cm_gov"
+  },
+  {
+   "id": "dm_ref",
+   "name": "Reference Data",
+   "type": "Reference Data",
+   "communityId": "cm_gov"
+  }
+ ],
+ "assets": [
+  {
+   "id": "t_customer",
+   "name": "Customer",
+   "type": "Business Term",
+   "domainId": "dm_cg",
+   "status": "Accepted",
+   "description": "A person or organization that has purchased at least one product or holds an active account with Harbor Outfitters.",
+   "owner": "u1",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Synonyms": "Client, Account holder",
+    "Example": "A shopper who completed checkout online"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u3",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_active",
+   "name": "Active Customer",
+   "type": "Business Term",
+   "domainId": "dm_cg",
+   "status": "Under Review",
+   "description": "A Customer with at least one completed, non-refunded order in the trailing 12 months.",
+   "owner": "u1",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Synonyms": "Engaged customer",
+    "Calculation window": "Trailing 12 months"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-31T09:00:00.000Z",
+   "comments": [
+    {
+     "id": "cm1",
+     "user": "u5",
+     "at": "2025-12-31T09:00:00.000Z",
+     "text": "Should store pickups count as completed orders? BI currently includes them."
+    }
+   ],
+   "tier": 2,
+   "certified": null,
+   "followers": [
+    "u1",
+    "u3"
+   ],
+   "votes": {
+    "up": [
+     "u5"
+    ],
+    "down": []
+   },
+   "versions": [
+    {
+     "v": 0.2,
+     "at": "2025-12-31T12:00:00.000Z",
+     "user": "u3",
+     "changes": [
+      {
+       "field": "description",
+       "from": "A Customer who has placed an order in the last 6 months.",
+       "to": "A Customer with at least one completed, non-refunded order in the trailing 12 months."
+      }
+     ]
+    }
+   ],
+   "version": 0.2,
+   "reviewers": [
+    "u3",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_email",
+   "name": "Email Address",
+   "type": "Business Term",
+   "domainId": "dm_cg",
+   "status": "Accepted",
+   "description": "The primary electronic mail address a Customer has provided for transactional and marketing communication.",
+   "owner": "u1",
+   "steward": "u3",
+   "classifications": [
+    "PII"
+   ],
+   "attrs": {
+    "Format": "RFC 5322 address"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u3",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_dob",
+   "name": "Date of Birth",
+   "type": "Business Term",
+   "domainId": "dm_cg",
+   "status": "Accepted",
+   "description": "The calendar date on which a Customer was born, as self-reported during account registration.",
+   "owner": "u6",
+   "steward": "u3",
+   "classifications": [
+    "PII",
+    "Sensitive"
+   ],
+   "attrs": {},
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-11T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u3",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_clv",
+   "name": "Customer Lifetime Value",
+   "type": "Business Term",
+   "domainId": "dm_cg",
+   "status": "Candidate",
+   "description": "The projected net revenue a Customer will generate over the full duration of the relationship.",
+   "owner": "u2",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {},
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-29T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 0.1,
+   "reviewers": [
+    "u3",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_netrev",
+   "name": "Net Revenue",
+   "type": "Business Term",
+   "domainId": "dm_fg",
+   "status": "Accepted",
+   "description": "Gross sales less returns, discounts and allowances, recognized at the time of shipment.",
+   "owner": "u2",
+   "steward": "u2",
+   "classifications": [
+    "Financial"
+   ],
+   "attrs": {
+    "Accounting standard": "ASC 606",
+    "Currency": "USD"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-15T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [
+    "u2"
+   ],
+   "votes": {
+    "up": [
+     "u1",
+     "u2"
+    ],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u2",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_gm",
+   "name": "Gross Margin",
+   "type": "Business Term",
+   "domainId": "dm_fg",
+   "status": "Under Review",
+   "description": "Net Revenue minus cost of goods sold, expressed as a percentage of Net Revenue.",
+   "owner": "u2",
+   "steward": "u2",
+   "classifications": [
+    "Financial"
+   ],
+   "attrs": {},
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-30T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [
+    "u2"
+   ],
+   "votes": {
+    "up": [],
+    "down": [
+     "u5"
+    ]
+   },
+   "versions": [],
+   "version": 0.1,
+   "reviewers": [
+    "u2",
+    "u1"
+   ]
+  },
+  {
+   "id": "t_order",
+   "name": "Order",
+   "type": "Business Term",
+   "domainId": "dm_sg",
+   "status": "Accepted",
+   "description": "A confirmed request by a Customer to purchase one or more products, identified by a unique order number.",
+   "owner": "u5",
+   "steward": "u5",
+   "classifications": [],
+   "attrs": {},
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-21T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u5",
+    "u1"
+   ]
+  },
+  {
+   "id": "k_churn",
+   "name": "Churn Rate",
+   "type": "KPI",
+   "domainId": "dm_sg",
+   "status": "Accepted",
+   "description": "Share of customers active at the start of a period who are no longer Active Customers at the end of it.",
+   "owner": "u1",
+   "steward": "u5",
+   "classifications": [],
+   "attrs": {
+    "Formula": "lost_customers / active_customers_at_start",
+    "Target": "< 8% annually",
+    "Frequency": "Monthly"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-22T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [
+    "u5"
+   ],
+   "votes": {
+    "up": [
+     "u3",
+     "u5"
+    ],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "reviewers": [
+    "u5",
+    "u1"
+   ]
+  },
+  {
+   "id": "k_aov",
+   "name": "Average Order Value",
+   "type": "KPI",
+   "domainId": "dm_sg",
+   "status": "Candidate",
+   "description": "Net Revenue divided by the number of Orders in the period.",
+   "owner": "u5",
+   "steward": "u5",
+   "classifications": [],
+   "attrs": {
+    "Formula": "net_revenue / order_count",
+    "Frequency": "Weekly"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-18T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 0.1,
+   "reviewers": [
+    "u5",
+    "u1"
+   ]
+  },
+  {
+   "id": "p_pii",
+   "name": "PII Handling Policy",
+   "type": "Policy",
+   "domainId": "dm_pol",
+   "status": "Accepted",
+   "description": "Personal data may only be accessed by roles with a documented business need, must be encrypted at rest, and must never be exported to unmanaged tools.",
+   "owner": "u6",
+   "steward": "u6",
+   "classifications": [],
+   "attrs": {
+    "Review cycle": "Annual",
+    "Regulation": "GDPR, CCPA"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-18T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": null,
+   "followers": [
+    "u1",
+    "u6"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "p_ret",
+   "name": "Data Retention Policy",
+   "type": "Policy",
+   "domainId": "dm_pol",
+   "status": "Accepted",
+   "description": "Customer transaction records are retained for 7 years; inactive customer profiles are anonymized after 3 years without activity.",
+   "owner": "u6",
+   "steward": "u6",
+   "classifications": [],
+   "attrs": {
+    "Retention (transactions)": "7 years",
+    "Retention (profiles)": "3 years inactive"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-18T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "p_mask",
+   "name": "Customer Data Masking Standard",
+   "type": "Policy",
+   "domainId": "dm_pol",
+   "status": "Under Review",
+   "description": "Direct identifiers must be hashed or masked in all non-production and analytical environments.",
+   "owner": "u6",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {},
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-28T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 0.1
+  },
+  {
+   "id": "r_country",
+   "name": "ISO Country Codes",
+   "type": "Code Set",
+   "domainId": "dm_ref",
+   "status": "Accepted",
+   "description": "Two-letter country codes used for shipping and billing addresses.",
+   "owner": "u1",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Source": "ISO 3166-1 alpha-2",
+    "Values": "249"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-18T09:00:00.000Z",
+   "comments": [],
+   "tier": null,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "db_crm",
+   "name": "crm_prod",
+   "type": "Database",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Operational CRM database backing the storefront and customer service tools.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Platform": "PostgreSQL 15",
+    "Environment": "Production"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-15T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "db_edw",
+   "name": "edw",
+   "type": "Database",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Enterprise data warehouse — single source for analytics and reporting.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Platform": "Cloud warehouse",
+    "Environment": "Production"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_cust",
+   "name": "crm.customers",
+   "type": "Table",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "One row per registered customer account.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Row count": "1,284,511",
+    "Refresh": "Real-time"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-20T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [
+    "u3"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_ord",
+   "name": "crm.orders",
+   "type": "Table",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "One row per order placed through any channel.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Row count": "9,402,177",
+    "Refresh": "Real-time"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-22T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_items",
+   "name": "crm.order_items",
+   "type": "Table",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Line items belonging to each order.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Row count": "27,950,403",
+    "Refresh": "Real-time"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-26T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_stgc",
+   "name": "staging.stg_customers",
+   "type": "Table",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Cleansed and de-duplicated customer records.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Row count": "1,279,004",
+    "Refresh": "Daily 02:00 UTC"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-12T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_stgo",
+   "name": "staging.stg_orders",
+   "type": "Table",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Orders joined with line items, currency-normalized.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Row count": "9,401,950",
+    "Refresh": "Daily 02:00 UTC"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-17T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [
+    "u4"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_dimc",
+   "name": "analytics.dim_customer",
+   "type": "Table",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Customer dimension with pseudonymized identifiers.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Row count": "1,279,004",
+    "Refresh": "Daily 02:00 UTC"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-08T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [],
+   "votes": {
+    "up": [
+     "u5"
+    ],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "tb_fact",
+   "name": "analytics.fact_sales",
+   "type": "Table",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Sales fact at order-line grain.",
+   "owner": "u4",
+   "steward": "u2",
+   "classifications": [],
+   "attrs": {
+    "Row count": "27,948,812",
+    "Refresh": "Daily 02:00 UTC"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-16T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [
+    "u1",
+    "u4"
+   ],
+   "votes": {
+    "up": [
+     "u2",
+     "u4",
+     "u5"
+    ],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "contract": {
+    "requiredColumns": [
+     "c_net",
+     "c_odate"
+    ],
+    "freshnessHours": 24,
+    "minQuality": 99,
+    "terms": "Internal analytics and financial reporting only. Not for external sharing.",
+    "owner": "u2",
+    "since": "2025-12-02"
+   }
+  },
+  {
+   "id": "tb_mart",
+   "name": "marts.revenue_monthly",
+   "type": "Table",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Monthly revenue aggregated by region and channel.",
+   "owner": "u4",
+   "steward": "u2",
+   "classifications": [],
+   "attrs": {
+    "Row count": "4,320",
+    "Refresh": "Daily 02:00 UTC"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-29T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [
+    "u2"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1,
+   "contract": {
+    "requiredColumns": [
+     "c_rev"
+    ],
+    "freshnessHours": 6,
+    "minQuality": 99.5,
+    "terms": "Source of record for monthly revenue in leadership reporting.",
+    "owner": "u2",
+    "since": "2025-12-02"
+   }
+  },
+  {
+   "id": "c_cid",
+   "name": "crm.customers.customer_id",
+   "type": "Column",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Surrogate key of the customer account.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Data type": "BIGINT",
+    "Nullable": "Yes"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_email",
+   "name": "crm.customers.email",
+   "type": "Column",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Primary email captured at registration.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [
+    "PII"
+   ],
+   "attrs": {
+    "Data type": "VARCHAR(320)",
+    "Nullable": "No"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-26T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [
+    "u3"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_name",
+   "name": "crm.customers.full_name",
+   "type": "Column",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Customer first and last name.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [
+    "PII"
+   ],
+   "attrs": {
+    "Data type": "VARCHAR(200)",
+    "Nullable": "No"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-20T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_dob",
+   "name": "crm.customers.date_of_birth",
+   "type": "Column",
+   "domainId": "dm_crm",
+   "status": "Accepted",
+   "description": "Self-reported date of birth.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Data type": "DATE",
+    "Nullable": "Yes"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-24T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [
+    "u6"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_ckey",
+   "name": "analytics.dim_customer.customer_key",
+   "type": "Column",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Warehouse surrogate key for customer.",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Data type": "BIGINT",
+    "Nullable": "Yes"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-21T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_ehash",
+   "name": "analytics.dim_customer.email_hash",
+   "type": "Column",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "SHA-256 hash of normalized email.",
+   "owner": "u4",
+   "steward": "u3",
+   "classifications": [],
+   "attrs": {
+    "Data type": "CHAR(64)",
+    "Nullable": "Yes"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-13T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_net",
+   "name": "analytics.fact_sales.net_amount",
+   "type": "Column",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Line amount after discounts and returns.",
+   "owner": "u4",
+   "steward": "u2",
+   "classifications": [
+    "Financial"
+   ],
+   "attrs": {
+    "Data type": "DECIMAL(18,2)",
+    "Nullable": "No"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-13T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_odate",
+   "name": "analytics.fact_sales.order_date",
+   "type": "Column",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Date the order was placed (UTC).",
+   "owner": "u4",
+   "steward": "u4",
+   "classifications": [],
+   "attrs": {
+    "Data type": "DATE",
+    "Nullable": "Yes"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": 3,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "c_rev",
+   "name": "marts.revenue_monthly.net_revenue",
+   "type": "Column",
+   "domainId": "dm_edw",
+   "status": "Accepted",
+   "description": "Sum of net_amount for the month.",
+   "owner": "u4",
+   "steward": "u2",
+   "classifications": [
+    "Financial"
+   ],
+   "attrs": {
+    "Data type": "DECIMAL(18,2)",
+    "Nullable": "No"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-28T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": null,
+   "followers": [],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "rp_exec",
+   "name": "Executive Revenue Dashboard",
+   "type": "Report",
+   "domainId": "dm_bi",
+   "status": "Accepted",
+   "description": "Weekly leadership view of revenue, margin and order trends by region.",
+   "owner": "u1",
+   "steward": "u5",
+   "classifications": [],
+   "attrs": {
+    "Tool": "BI platform",
+    "Audience": "Executive team",
+    "Refresh": "Daily"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-15T09:00:00.000Z",
+   "comments": [],
+   "tier": 1,
+   "certified": {
+    "by": "u1",
+    "at": "2025-12-12T12:00:00.000Z"
+   },
+   "followers": [
+    "u1",
+    "u5"
+   ],
+   "votes": {
+    "up": [
+     "u1",
+     "u2",
+     "u5"
+    ],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  },
+  {
+   "id": "rp_churn",
+   "name": "Customer Churn Analysis",
+   "type": "Report",
+   "domainId": "dm_bi",
+   "status": "Accepted",
+   "description": "Cohort-based view of customer retention and churn drivers.",
+   "owner": "u3",
+   "steward": "u5",
+   "classifications": [],
+   "attrs": {
+    "Tool": "BI platform",
+    "Audience": "Customer team",
+    "Refresh": "Weekly"
+   },
+   "createdAt": "2025-10-03T09:00:00.000Z",
+   "updatedAt": "2025-12-27T09:00:00.000Z",
+   "comments": [],
+   "tier": 2,
+   "certified": null,
+   "followers": [
+    "u5"
+   ],
+   "votes": {
+    "up": [],
+    "down": []
+   },
+   "versions": [],
+   "version": 1
+  }
+ ],
+ "relations": [
+  {
+   "id": "r1",
+   "type": "contains",
+   "source": "db_crm",
+   "target": "tb_cust"
+  },
+  {
+   "id": "r2",
+   "type": "contains",
+   "source": "db_crm",
+   "target": "tb_ord"
+  },
+  {
+   "id": "r3",
+   "type": "contains",
+   "source": "db_crm",
+   "target": "tb_items"
+  },
+  {
+   "id": "r4",
+   "type": "contains",
+   "source": "db_edw",
+   "target": "tb_stgc"
+  },
+  {
+   "id": "r5",
+   "type": "contains",
+   "source": "db_edw",
+   "target": "tb_stgo"
+  },
+  {
+   "id": "r6",
+   "type": "contains",
+   "source": "db_edw",
+   "target": "tb_dimc"
+  },
+  {
+   "id": "r7",
+   "type": "contains",
+   "source": "db_edw",
+   "target": "tb_fact"
+  },
+  {
+   "id": "r8",
+   "type": "contains",
+   "source": "db_edw",
+   "target": "tb_mart"
+  },
+  {
+   "id": "r9",
+   "type": "contains",
+   "source": "tb_cust",
+   "target": "c_cid"
+  },
+  {
+   "id": "r10",
+   "type": "contains",
+   "source": "tb_cust",
+   "target": "c_email"
+  },
+  {
+   "id": "r11",
+   "type": "contains",
+   "source": "tb_cust",
+   "target": "c_name"
+  },
+  {
+   "id": "r12",
+   "type": "contains",
+   "source": "tb_cust",
+   "target": "c_dob"
+  },
+  {
+   "id": "r13",
+   "type": "contains",
+   "source": "tb_dimc",
+   "target": "c_ckey"
+  },
+  {
+   "id": "r14",
+   "type": "contains",
+   "source": "tb_dimc",
+   "target": "c_ehash"
+  },
+  {
+   "id": "r15",
+   "type": "contains",
+   "source": "tb_fact",
+   "target": "c_net"
+  },
+  {
+   "id": "r16",
+   "type": "contains",
+   "source": "tb_fact",
+   "target": "c_odate"
+  },
+  {
+   "id": "r17",
+   "type": "contains",
+   "source": "tb_mart",
+   "target": "c_rev"
+  },
+  {
+   "id": "r18",
+   "type": "feeds",
+   "source": "tb_cust",
+   "target": "tb_stgc"
+  },
+  {
+   "id": "r19",
+   "type": "feeds",
+   "source": "tb_ord",
+   "target": "tb_stgo"
+  },
+  {
+   "id": "r20",
+   "type": "feeds",
+   "source": "tb_items",
+   "target": "tb_stgo"
+  },
+  {
+   "id": "r21",
+   "type": "feeds",
+   "source": "tb_stgc",
+   "target": "tb_dimc"
+  },
+  {
+   "id": "r22",
+   "type": "feeds",
+   "source": "tb_stgo",
+   "target": "tb_fact"
+  },
+  {
+   "id": "r23",
+   "type": "feeds",
+   "source": "tb_dimc",
+   "target": "tb_fact"
+  },
+  {
+   "id": "r24",
+   "type": "feeds",
+   "source": "tb_fact",
+   "target": "tb_mart"
+  },
+  {
+   "id": "r25",
+   "type": "feeds",
+   "source": "tb_dimc",
+   "target": "rp_churn"
+  },
+  {
+   "id": "r26",
+   "type": "feeds",
+   "source": "tb_fact",
+   "target": "rp_churn"
+  },
+  {
+   "id": "r27",
+   "type": "feeds",
+   "source": "tb_mart",
+   "target": "rp_exec"
+  },
+  {
+   "id": "r28",
+   "type": "feeds",
+   "source": "c_email",
+   "target": "c_ehash"
+  },
+  {
+   "id": "r29",
+   "type": "feeds",
+   "source": "c_net",
+   "target": "c_rev"
+  },
+  {
+   "id": "r30",
+   "type": "represents",
+   "source": "c_cid",
+   "target": "t_customer"
+  },
+  {
+   "id": "r31",
+   "type": "represents",
+   "source": "tb_cust",
+   "target": "t_customer"
+  },
+  {
+   "id": "r32",
+   "type": "represents",
+   "source": "c_email",
+   "target": "t_email"
+  },
+  {
+   "id": "r33",
+   "type": "represents",
+   "source": "c_ehash",
+   "target": "t_email"
+  },
+  {
+   "id": "r34",
+   "type": "represents",
+   "source": "c_dob",
+   "target": "t_dob"
+  },
+  {
+   "id": "r35",
+   "type": "represents",
+   "source": "c_net",
+   "target": "t_netrev"
+  },
+  {
+   "id": "r36",
+   "type": "represents",
+   "source": "c_rev",
+   "target": "t_netrev"
+  },
+  {
+   "id": "r37",
+   "type": "represents",
+   "source": "tb_ord",
+   "target": "t_order"
+  },
+  {
+   "id": "r38",
+   "type": "represents",
+   "source": "rp_churn",
+   "target": "k_churn"
+  },
+  {
+   "id": "r39",
+   "type": "represents",
+   "source": "rp_exec",
+   "target": "t_netrev"
+  },
+  {
+   "id": "r40",
+   "type": "governs",
+   "source": "p_pii",
+   "target": "t_email"
+  },
+  {
+   "id": "r41",
+   "type": "governs",
+   "source": "p_pii",
+   "target": "t_dob"
+  },
+  {
+   "id": "r42",
+   "type": "governs",
+   "source": "p_mask",
+   "target": "c_email"
+  },
+  {
+   "id": "r43",
+   "type": "governs",
+   "source": "p_ret",
+   "target": "tb_cust"
+  },
+  {
+   "id": "r44",
+   "type": "governs",
+   "source": "p_ret",
+   "target": "tb_ord"
+  },
+  {
+   "id": "r45",
+   "type": "related",
+   "source": "t_active",
+   "target": "t_customer"
+  },
+  {
+   "id": "r46",
+   "type": "related",
+   "source": "t_clv",
+   "target": "t_customer"
+  },
+  {
+   "id": "r47",
+   "type": "related",
+   "source": "k_churn",
+   "target": "t_active"
+  },
+  {
+   "id": "r48",
+   "type": "related",
+   "source": "t_gm",
+   "target": "t_netrev"
+  },
+  {
+   "id": "r49",
+   "type": "related",
+   "source": "k_aov",
+   "target": "t_order"
+  },
+  {
+   "id": "r50",
+   "type": "related",
+   "source": "k_aov",
+   "target": "t_netrev"
+  },
+  {
+   "id": "rm0",
+   "type": "contains",
+   "source": "t_customer",
+   "target": "t_active"
+  },
+  {
+   "id": "rm1",
+   "type": "contains",
+   "source": "t_customer",
+   "target": "t_clv"
+  }
+ ],
+ "rules": [
+  {
+   "id": "q1",
+   "name": "Email format is valid",
+   "assetId": "c_email",
+   "dimension": "Validity",
+   "threshold": 98,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 96.8
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 96.56
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 96.8
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 96.43
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 96.48
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 96.43
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 96.34
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 96.15
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 95.76
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 95.48
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 95.28
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 95.14
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 95.19
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 95.03
+    }
+   ]
+  },
+  {
+   "id": "q2",
+   "name": "customer_id is unique",
+   "assetId": "c_cid",
+   "dimension": "Uniqueness",
+   "threshold": 100,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 99.71
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 99.7
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 99.7
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 99.75
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 99.82
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 99.85
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 99.78
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 99.73
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 99.69
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 99.64
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 99.58
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 99.55
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 99.52
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 99.48
+    }
+   ]
+  },
+  {
+   "id": "q3",
+   "name": "net_amount is populated",
+   "assetId": "c_net",
+   "dimension": "Completeness",
+   "threshold": 99,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 99.4
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 99.29
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 99.36
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 99.38
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 99.38
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 99.41
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 99.43
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 99.3
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 99.2
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 99.13
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 99.23
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 99.15
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 99.08
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 99.09
+    }
+   ]
+  },
+  {
+   "id": "q4",
+   "name": "Loaded within 24 hours",
+   "assetId": "tb_fact",
+   "dimension": "Timeliness",
+   "threshold": 95,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 98.16
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 98.31
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 98.68
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 99.21
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 98.67
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 99.22
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 99.44
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 99.16
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 99
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 99.42
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 99.92
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 100
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 100
+    }
+   ]
+  },
+  {
+   "id": "q5",
+   "name": "Revenue reconciles to ledger",
+   "assetId": "c_rev",
+   "dimension": "Consistency",
+   "threshold": 99.5,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 99.8
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 99.77
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 99.67
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 99.64
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 99.67
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 99.75
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 99.72
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 99.74
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 99.68
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 99.62
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 99.61
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 99.68
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 99.76
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 99.67
+    }
+   ]
+  },
+  {
+   "id": "q6",
+   "name": "Date of birth in plausible range",
+   "assetId": "c_dob",
+   "dimension": "Validity",
+   "threshold": 99,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 98.12
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 98.11
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 98.21
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 98.23
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 98.35
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 98.27
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 98.39
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 98.37
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 98.31
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 98.42
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 98.18
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 98.32
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 98.05
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 97.83
+    }
+   ]
+  },
+  {
+   "id": "q7",
+   "name": "order_date not in the future",
+   "assetId": "c_odate",
+   "dimension": "Accuracy",
+   "threshold": 99.9,
+   "results": [
+    {
+     "date": "2025-12-19",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-20",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-21",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-22",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-23",
+     "pass": 99.98
+    },
+    {
+     "date": "2025-12-24",
+     "pass": 99.99
+    },
+    {
+     "date": "2025-12-25",
+     "pass": 99.99
+    },
+    {
+     "date": "2025-12-26",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-27",
+     "pass": 99.99
+    },
+    {
+     "date": "2025-12-28",
+     "pass": 99.98
+    },
+    {
+     "date": "2025-12-29",
+     "pass": 99.98
+    },
+    {
+     "date": "2025-12-30",
+     "pass": 100
+    },
+    {
+     "date": "2025-12-31",
+     "pass": 99.98
+    },
+    {
+     "date": "2026-01-01",
+     "pass": 99.96
+    }
+   ]
+  }
+ ],
+ "tasks": [
+  {
+   "id": "tk1",
+   "type": "Approval",
+   "title": "Approve “Active Customer”",
+   "assetId": "t_active",
+   "assignee": "u1",
+   "status": "Open",
+   "createdAt": "2025-12-31T09:00:00.000Z",
+   "createdBy": "u3",
+   "note": "Updated definition aligns with finance’s 12-month window. Please review and approve."
+  },
+  {
+   "id": "tk2",
+   "type": "Approval",
+   "title": "Approve “Gross Margin”",
+   "assetId": "t_gm",
+   "assignee": "u2",
+   "status": "Open",
+   "createdAt": "2025-12-30T09:00:00.000Z",
+   "createdBy": "u2",
+   "note": "Confirm whether freight costs are part of COGS for this definition."
+  },
+  {
+   "id": "tk3",
+   "type": "Issue",
+   "title": "Duplicate customer_id values detected",
+   "assetId": "c_cid",
+   "assignee": "u4",
+   "status": "Open",
+   "createdAt": "2025-12-29T09:00:00.000Z",
+   "createdBy": "u5",
+   "note": "Uniqueness rule has been below 100% for several days. Likely caused by the guest-checkout merge job.",
+   "stage": "Investigating",
+   "severity": "High"
+  },
+  {
+   "id": "tk4",
+   "type": "Approval",
+   "title": "Approve “Customer Data Masking Standard”",
+   "assetId": "p_mask",
+   "assignee": "u6",
+   "status": "Open",
+   "createdAt": "2025-12-28T09:00:00.000Z",
+   "createdBy": "u4",
+   "note": "Draft standard ready for privacy review."
+  },
+  {
+   "id": "tk5",
+   "type": "Issue",
+   "title": "Email validity below threshold",
+   "assetId": "c_email",
+   "assignee": "u3",
+   "status": "Open",
+   "createdAt": "2025-12-27T09:00:00.000Z",
+   "createdBy": "u1",
+   "note": "Roughly 3% of emails fail format validation; check the legacy import from 2019.",
+   "stage": "Acknowledged",
+   "severity": "Medium"
+  },
+  {
+   "id": "tk6",
+   "type": "Approval",
+   "title": "Approve “Net Revenue”",
+   "assetId": "t_netrev",
+   "assignee": "u1",
+   "status": "Done",
+   "resolution": "Approved",
+   "createdAt": "2025-12-02T09:00:00.000Z",
+   "closedAt": "2025-12-04T09:00:00.000Z",
+   "createdBy": "u2"
+  }
+ ],
+ "activity": [
+  {
+   "id": "e1",
+   "at": "2026-01-01T04:12:00.000Z",
+   "user": "u3",
+   "assetId": "t_active",
+   "assetName": "Active Customer",
+   "verb": "submitted for review"
+  },
+  {
+   "id": "e2",
+   "at": "2025-12-31T09:00:00.000Z",
+   "user": "u5",
+   "assetId": "t_active",
+   "assetName": "Active Customer",
+   "verb": "commented on"
+  },
+  {
+   "id": "e3",
+   "at": "2025-12-30T09:00:00.000Z",
+   "user": "u2",
+   "assetId": "t_gm",
+   "assetName": "Gross Margin",
+   "verb": "submitted for review"
+  },
+  {
+   "id": "e4",
+   "at": "2025-12-29T09:00:00.000Z",
+   "user": "u5",
+   "assetId": "c_cid",
+   "assetName": "crm.customers.customer_id",
+   "verb": "raised an issue on"
+  },
+  {
+   "id": "e5",
+   "at": "2025-12-28T21:00:00.000Z",
+   "user": "u2",
+   "assetId": "t_clv",
+   "assetName": "Customer Lifetime Value",
+   "verb": "created"
+  },
+  {
+   "id": "e6",
+   "at": "2025-12-28T09:00:00.000Z",
+   "user": "u4",
+   "assetId": "p_mask",
+   "assetName": "Customer Data Masking Standard",
+   "verb": "submitted for review"
+  },
+  {
+   "id": "e7",
+   "at": "2025-12-26T09:00:00.000Z",
+   "user": "u4",
+   "assetId": "c_ehash",
+   "assetName": "analytics.dim_customer.email_hash",
+   "verb": "added lineage to"
+  },
+  {
+   "id": "e8",
+   "at": "2025-12-04T09:00:00.000Z",
+   "user": "u1",
+   "assetId": "t_netrev",
+   "assetName": "Net Revenue",
+   "verb": "approved"
+  }
+ ],
+ "teams": [],
+ "access": [],
+ "announcements": [
+  {
+   "id": "an1",
+   "assetId": "tb_ord",
+   "kind": "Change",
+   "title": "Status column gains a new value",
+   "body": "crm.orders.status will add \"partially_shipped\" on the next release. Downstream filters on status should be reviewed.",
+   "start": "2025-12-31",
+   "end": "2026-01-11",
+   "by": "u4",
+   "at": "2025-12-31T12:00:00.000Z"
+  },
+  {
+   "id": "an2",
+   "assetId": "rp_exec",
+   "kind": "Notice",
+   "title": "Prior-month revenue restated",
+   "body": "Last month's figures were restated after the returns backfill. Expect a 0.4% decrease versus earlier exports.",
+   "start": "2025-12-30",
+   "end": "2026-01-06",
+   "by": "u2",
+   "at": "2025-12-30T12:00:00.000Z"
+  }
+ ],
+ "products": [
+  {
+   "id": "dp_rev",
+   "name": "Revenue Analytics",
+   "communityId": "cm_fin",
+   "owner": "u2",
+   "stage": "Production",
+   "consumers": "Finance leadership, FP&A",
+   "description": "Trusted revenue facts, monthly aggregates and the executive dashboard built on them.",
+   "assets": [
+    "tb_fact",
+    "tb_mart",
+    "c_rev",
+    "rp_exec",
+    "t_netrev"
+   ]
+  },
+  {
+   "id": "dp_c360",
+   "name": "Customer 360",
+   "communityId": "cm_cus",
+   "owner": "u3",
+   "stage": "Beta",
+   "consumers": "Customer success, Marketing",
+   "description": "A governed, privacy-safe view of every customer and their engagement.",
+   "assets": [
+    "tb_dimc",
+    "c_ehash",
+    "rp_churn",
+    "k_churn",
+    "t_customer",
+    "t_active"
+   ]
+  }
+ ],
+ "kpis": [
+  {
+   "id": "kp1",
+   "metric": "description",
+   "target": 95
+  },
+  {
+   "id": "kp2",
+   "metric": "owner",
+   "target": 100
+  },
+  {
+   "id": "kp3",
+   "metric": "tier",
+   "target": 90
+  },
+  {
+   "id": "kp4",
+   "metric": "certified",
+   "target": 80
+  },
+  {
+   "id": "kp5",
+   "metric": "governed",
+   "target": 100
+  },
+  {
+   "id": "kp6",
+   "metric": "glossary",
+   "target": 85
+  },
+  {
+   "id": "kp7",
+   "metric": "quality",
+   "target": 98.5
+  }
+ ],
+ "snapshots": [],
+ "notifications": [
+  {
+   "id": "nt1",
+   "user": "u1",
+   "at": "2026-01-01T07:12:00.000Z",
+   "text": "Elena Ortiz asked you to approve “Active Customer”",
+   "href": "#/asset/t_active",
+   "read": false
+  },
+  {
+   "id": "nt2",
+   "user": "u1",
+   "at": "2025-12-30T12:00:00.000Z",
+   "text": "Notice on Executive Revenue Dashboard: Prior-month revenue restated",
+   "href": "#/asset/rp_exec",
+   "read": false
+  },
+  {
+   "id": "nt3",
+   "user": "u1",
+   "at": "2025-12-29T12:00:00.000Z",
+   "text": "Incident on crm.customers.customer_id moved to Investigating",
+   "href": "#/quality?tab=incidents",
+   "read": true
+  }
+ ],
+ "views": {}
+}

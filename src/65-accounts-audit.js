@@ -11,7 +11,7 @@
   function loadTokens() {
     api('GET', '/api/tokens').then((r) => {
       const el = $('#tokenList'); if (!el) return;
-      el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${t.id}">Revoke</button></div>`).join('') || empty('No tokens yet.');
+      el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${esc(t.id)}">Revoke</button></div>`).join('') || empty('No tokens yet.');
     }).catch((e) => toast(e.message));
   }
   function backupsHtml(r) {
@@ -38,7 +38,7 @@
       const el = $('#acctList');
       if (el) {
         el.innerHTML = ac.accounts.map((x) => { const u = U(x.user_id), self = x.id === API.me.account; return `<div class="row${x.active ? '' : ' off'}">${avatar(x.user_id)}<div class="grow" style="min-width:0"><b>${esc(u ? u.name : x.user_id)}</b>${self ? ' <span class="faint small">(you)</span>' : ''}<div class="faint small ellipsis">${esc(x.email)} · ${x.last_login ? 'last sign-in ' + ago(x.last_login) : 'never signed in'}${x.active ? '' : ' · <b>disabled</b>'}</div></div>
-          <select class="inp sm" data-act-change="acct-role" data-id="${x.id}" ${self ? 'disabled title="You can’t change your own role"' : ''}>${opts(Object.entries(ac.roles), x.role)}</select>${self ? '' : `<button class="btn sm ghost" data-act="acct-pw" data-id="${x.id}">Reset password</button><button class="btn sm ghost ${x.active ? 'danger' : ''}" data-act="acct-active" data-id="${x.id}">${x.active ? 'Disable' : 'Enable'}</button>`}</div>`; }).join('');
+          <select class="inp sm" data-act-change="acct-role" data-id="${esc(x.id)}" ${self ? 'disabled title="You can’t change your own role"' : ''}>${opts(Object.entries(ac.roles), x.role)}</select>${self ? '' : `<button class="btn sm ghost" data-act="acct-pw" data-id="${esc(x.id)}">Reset password</button><button class="btn sm ghost ${x.active ? 'danger' : ''}" data-act="acct-active" data-id="${esc(x.id)}">${x.active ? 'Disable' : 'Enable'}</button>`}</div>`; }).join('');
         applyGates(el);
       }
       const al = $('#auditList');

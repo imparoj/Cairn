@@ -11,8 +11,13 @@
     if (v && v.startsWith('team:')) return 'Team: ' + teamName(v.slice(5));
     return (ASSIGNEE_RULES.find((x) => x[0] === v) || [0, v])[1];
   }
+  /* The shared activity feed says only that access changed on an asset: who asked, why and why it ended stay on the request itself,
+     which only the people involved can see. The server writes the same words, and rewrites older entries to them. */
+  const ACCESS_LOG = 'changed access on';
   const isAccessItem = (h) => !!h && !!h.requester && !h.type;
   const holderAsset = (h) => (isAccessItem(h) ? A(h.assetId) : h);
+  /* the purpose of an access request is read from the request (which approvers can see), not copied into the task */
+  const accessPurpose = (t) => { const x = t.accessId && (db.access || []).find((y) => y.id === t.accessId); return x && x.purpose ? `<div class="note"><b>Purpose:</b> ${esc(x.purpose)}</div>` : ''; };
   const holderOfTask = (t) => (t.accessId ? (db.access || []).find((x) => x.id === t.accessId) : A(t.assetId));
   /* an asset counts as sensitive here when it, or any column inside it, is classified PII or Sensitive */
   const sensitiveForRun = (a) => !!a && (sensitive(a) || descendants(a.id).some(sensitive));
@@ -33,7 +38,7 @@
     if (v.startsWith('team:') && T(v.slice(5))) return v.slice(5);
     return v === 'owner-team' && a.ownerTeam && T(a.ownerTeam) ? a.ownerTeam : null;
   }
-  function stepAssignees(step, a, acc) {
+  function stepAssignees(step, a, acc, submitter) {
     const v = step.assignee || 'owner';
     let list = [];
     if (v === 'reviewers') list = a.reviewers && a.reviewers.length ? a.reviewers : [a.owner];
@@ -55,8 +60,14 @@
       const fresh = who.filter((u) => u !== db.currentUser);  // and nobody signs off two steps of the same request when someone else can
       return fresh.length ? fresh : who;
     }
-    const others = list.filter((u) => u !== db.currentUser);  // nobody signs off their own request when someone else can
-    return others.length ? others : list.length ? list : [a.owner || db.currentUser];
+    const by = submitter || db.currentUser;  // the person who submitted: they don't sign off their own request when someone else can (the server holds to the same rule)
+    const others = list.filter((u) => u !== by), fresh = others.filter((u) => u !== db.currentUser);  // and, if possible, nobody signs off two steps
+    if (fresh.length) return fresh;
+    if (others.length) return others;
+    const roles = API.roles || {};  // nobody else on the route: the owner or steward, then any steward or admin, but never the submitter (the server holds to the same rule)
+    let who = [a.owner, a.steward].filter((u) => u && U(u) && u !== by).slice(0, 1);
+    if (!who.length) who = db.users.filter((u) => u.id !== by && RANK[roles[u.id]] >= RANK.steward).slice(0, 1).map((u) => u.id);
+    return who.length ? who : list.length ? list : [a.owner || db.currentUser];
   }
   function startWorkflow(h, wf, trigger) {
     h.workflow = { id: uid('run'), wf: wf.id, name: wf.name, trigger, step: 0, steps: JSON.parse(JSON.stringify(wf.steps)), onReject: wf.onReject || '', startedAt: now(), by: db.currentUser, history: [] };
@@ -71,13 +82,13 @@
       run.step++; step = run.steps[run.step];
     }
     if (!step) { run.step = run.steps.length - 1; finishRun(h, 'Approved'); return; }
-    const who = stepAssignees(step, a, acc), team = routeTeam(step, a);
+    const who = stepAssignees(step, a, acc, run.by), team = routeTeam(step, a);
     if (!who.length) { toast(`Nobody can approve “${step.name}” for ${a.name}. Ask a steward to set an owner.`); return; }
     const due = step.dueDays ? new Date(Date.now() + step.dueDays * 864e5).toISOString() : null;
     const all = step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : '';
     who.forEach((u) => db.tasks.unshift(acc
       ? { id: uid('tk'), type: 'Access', title: `Access request: ${a.name} for ${uname(acc.requester)}`, assetId: a.id, accessId: acc.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
-        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `${step.name}, step ${run.step + 1} of ${run.steps.length}. ${acc.level} access ${durationText(acc)}. Purpose: ${acc.purpose}${all}` }
+        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `${step.name}, step ${run.step + 1} of ${run.steps.length}. ${acc.level} access ${durationText(acc)}.${all}` }
       : { id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
         run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${all}` }));
     if (acc) notify(who, `${uname(acc.requester)} asked for access to “${a.name}”: your ${step.name.toLowerCase()} is needed`, `#/asset/${a.id}/access`, 'approval');
@@ -93,10 +104,10 @@
     run.history.push(Object.assign({ step: run.step, name: step.name, user: db.currentUser, at: now(), decision: approve ? 'Approved' : 'Rejected' }, t.assignee !== db.currentUser ? { onBehalfOf: t.assignee } : {}));
     const rest = open.filter((x) => x !== t);
     if (!approve) { closeTasks(rest, 'Not needed'); finishRun(h, 'Rejected'); return 'rejected'; }
-    if (step.mode === 'all' && rest.length) { log(a, 'approved a step of', `${step.name} (${run.name}), waiting on ${rest.map((x) => uname(x.assignee)).join(', ')}`); return 'waiting'; }
+    if (step.mode === 'all' && rest.length) { if (isAccessItem(h)) log(a, ACCESS_LOG); else log(a, 'approved a step of', `${step.name} (${run.name}), waiting on ${rest.map((x) => uname(x.assignee)).join(', ')}`); return 'waiting'; }
     closeTasks(rest, 'Not needed');
     if (run.step + 1 < run.steps.length) {
-      log(a, 'approved a step of', `${step.name} (${run.name})`);
+      if (isAccessItem(h)) log(a, ACCESS_LOG); else log(a, 'approved a step of', `${step.name} (${run.name})`);
       run.step++;
       openStep(h);
       return h.workflow ? 'next' : 'done';
@@ -133,7 +144,7 @@
     if (outcome === 'Approved') Object.assign(acc, { status: 'Approved', decidedAt: ts, decidedBy: db.currentUser, expiresAt: acc.durationDays ? new Date(Date.now() + acc.durationDays * 864e5).toISOString() : null });
     else if (outcome === 'Rejected') Object.assign(acc, { status: 'Denied', decidedAt: ts, decidedBy: db.currentUser });
     else Object.assign(acc, { status: 'Withdrawn', decidedAt: ts });
-    log(a, outcome === 'Approved' ? 'granted access to' : outcome === 'Rejected' ? 'denied access to' : 'withdrew a request for access to', `${uname(acc.requester)} · ${acc.level}`);
+    log(a, ACCESS_LOG);
     const href = `#/asset/${a.id}/access`;
     if (outcome === 'Approved') notify([acc.requester], `Your access to “${a.name}” was approved (${acc.level}${acc.expiresAt ? ', until ' + fmtDate(acc.expiresAt) : ''}). Your data team still has to set up the database permission.`, href, 'outcome');
     else if (outcome === 'Rejected') notify([acc.requester], `Your request for access to “${a.name}” was denied by ${me().name}`, href, 'outcome');

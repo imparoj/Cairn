@@ -45,6 +45,7 @@ class Server:
         e = dict(os.environ, CAIRN_DATA_DIR=os.path.join(self.dir, 'data'), CAIRN_QUIET='1')
         for k in [k for k in e if k.startswith('CAIRN_OIDC') or k in ('CAIRN_PUBLIC_URL', 'ANTHROPIC_API_KEY')]:
             e.pop(k)
+        e['CAIRN_DEMO_AUTOSEED'] = '0'  # most tests load their own workspace through /api/bootstrap; the ones about start-up ask for it
         e.update(env or {})
         cmd = [sys.executable, os.path.join(ROOT, 'server', 'server.py'), '--port', str(self.port)] + (args or [])
         self.proc = subprocess.Popen(cmd, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

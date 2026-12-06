@@ -529,3 +529,45 @@ The review confirmed these were already sound:
   - The Teams pages, the Access tab, the catalog and Settings fit at phone width.
 - **Also fixed while verifying:** a malformed save request crashed with a server error. It now gets a clear 400.
 - **Not tested here:** real Slack delivery (tested against a stand-in), and the team edit and delete windows by hand (their server rules are tested).
+
+---
+
+# Part 9: Security audit and fixes (Dec 5, 2026)
+
+The deep-thinker agent (Opus) audited the whole of Cairn. The worker agent (Sonnet) fixed what it found. The deep-thinker agent then reviewed the fixes and found gaps, the worker fixed those, and I re-ran the attack scripts and tested a fresh demo in the browser.
+
+## What the audit found, and the fixes
+| Finding | Fix |
+|---|---|
+| An Editor could read personal data through a custom SQL check's error message, which was also saved where every Viewer could see it | Check errors are generic and never contain values. Custom SQL is steward-only, read-only and time-limited. Value checks and previews on personal data need a steward, and previews are rate-limited. |
+| An Editor could certify or accept an asset by creating a fake approval task, or by naming themselves reviewer | Approval and certification runs are checked on the server like access requests: steps go only to eligible people, never the submitter while someone else can approve, routing can't change during a review, and only a certification run (or an admin) certifies |
+| Access-request purposes and grantees leaked through tasks and the activity feed | Access tasks are visible only to the people involved, the purpose stays on the request, and the feed says only "changed access on <asset>". Older entries were rewritten. |
+| On a fresh non-demo install, any signed-in user could replace the workspace | A "workspace set up" flag replaces the "no assets yet" test. Only an admin can load a workspace, and only once. Sign-on, scans and backups work from the first day. The demo is set up by the server at startup, with no Node needed. |
+| Anyone could stall the server with a malformed request, idle connections or a silent HTTPS client | Bad request sizes are refused, idle connections close after 5 seconds, connections are capped with a short queue, and the HTTPS handshake runs off the main thread with a time limit |
+| Viewers could rewrite activity, comments, notifications, KPI history and version history | All are append-only or owner-only, in your own name, with dates checked |
+| Editors could plant a fake sign-in link in the catalog | Fields shown in the page are validated on the server and escaped in the app, and the browser security policy is stricter |
+| Removing a personal-data label or "contains" link could skip the privacy review | Both need a steward, and detected personal data counts even without a label |
+| Five wrong passwords locked a person out for 5 minutes, and offices sharing one address could be locked out together | Waits grow per account, a browser that signed in before skips them, and many failures from one address only slow it down |
+| Smaller issues | A backup before import and reset, separate backup rotations, sign-on tied to the browser that started it, generic connection errors for non-admins, and clear 400 errors instead of crashes |
+
+**Changes people will notice:**
+- In the demo, stewards can no longer certify directly, because a certification workflow is active; admins still can.
+- Editors can't add value checks on personal data.
+- Tier 4 still works.
+
+## Verified
+- **Automated tests:** 322 pass (118 of them new for this audit), and 3 skip unless a live PostgreSQL database is configured.
+- **Attack scripts:** the reviewer's scripts are all refused now:
+  - self-approval and self-certification;
+  - wiping version history;
+  - deleting "contains" links on personal data;
+  - 64 idle connections;
+  - 70 polling tabs;
+  - a silent HTTPS client;
+  - lockout by sign-in failures.
+- **Fresh demo:** started with no Node on the path and Python 3.10. A Viewer signing in first landed in the full workspace (107 assets, 7 rules, 4 teams, live scans) with no console errors.
+- **Not tested here:** the PostgreSQL changes, which were tested against a stand-in, not a live database.
+
+**Known limits:**
+- The guard against slow regular expressions screens patterns but can't interrupt one already running.
+- The connections list still shows each source's host and user to every role.

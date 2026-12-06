@@ -152,7 +152,7 @@
           if (!d || !(d.version >= 1) || !Array.isArray(d.assets)) throw new Error('bad');
           if (API.on) {
             if (!confirm(`Replace the shared workspace for everyone with “${t.files[0].name}”?`)) { t.value = ''; return; }
-            const w = migrate(d); api('POST', '/api/import', { workspace: w }).then(() => { location.hash = '#/home'; location.reload(); }).catch((er) => toast(er.message)); t.value = ''; return;
+            const w = migrate(d); api('POST', '/api/import', { workspace: w }).then((r) => { if (r && r.warnings && r.warnings.length) alert('Imported. These values in the file were not valid and were left out:\n\n' + r.warnings.join('\n')); location.hash = '#/home'; location.reload(); }).catch((er) => toast(er.message)); t.value = ''; return;
           }
           db = migrate(d); seedMetamodelLocal(db); applyMetamodel(); seedSnapshots(); save(); toast('Workspace imported'); go('#/home');
         } catch (err) { toast('That file is not a valid Cairn export'); }
@@ -194,7 +194,7 @@
   }
   function drawSuggest(hits, v) {
     sugIdx = -1;
-    sug.innerHTML = (hits.length ? hits.map((a) => `<a href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot">${ic('cert')}</span>` : ''}<span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('') : '<div class="empty" style="padding:10px">No matching assets</div>')
+    sug.innerHTML = (hits.length ? hits.map((a) => `<a href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot">${ic('cert')}</span>` : ''}<span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('') : '<div class="empty" style="padding:10px">No matching assets</div>')
       + `<a href="#/catalog?q=${encodeURIComponent(v)}" style="color:var(--accent);font-weight:500">${ic('search')} See all results for “${esc(v)}”</a>`;
     sug.classList.remove('hidden');
   }

@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 
 STATE_TTL = 600
+MAX_STATES = 1000  # sign-ins in progress at once; the oldest are forgotten beyond this
 
 
 class SSOError(Exception):
@@ -97,6 +98,8 @@ class OIDC:
 
     # ---- flow
     def start(self, base_url):
+        """Returns (the identity provider's address to send the browser to, the state). The caller also hands the state to the
+        browser in a cookie that the callback must present, which binds the sign-in to the browser that began it."""
         if not self.enabled:
             raise SSOError('Single sign-on is not configured.')
         m = self.metadata()
@@ -105,10 +108,12 @@ class OIDC:
         with self._lock:
             now = time.time()
             self._states = {k: v for k, v in self._states.items() if now - v[1] < STATE_TTL}
+            while len(self._states) >= MAX_STATES:  # whoever starts sign-ins in a loop can't grow this without limit
+                del self._states[min(self._states, key=lambda k: self._states[k][1])]
             self._states[state] = (verifier, now, self.redirect_uri(base_url))
         q = {'response_type': 'code', 'client_id': self.client_id, 'redirect_uri': self.redirect_uri(base_url), 'scope': 'openid email profile',
              'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256'}
-        return m['authorization_endpoint'] + ('&' if '?' in m['authorization_endpoint'] else '?') + urllib.parse.urlencode(q)
+        return m['authorization_endpoint'] + ('&' if '?' in m['authorization_endpoint'] else '?') + urllib.parse.urlencode(q), state
 
     def finish(self, code, state):
         """Returns (email, display name) for the person who authenticated."""
@@ -129,7 +134,11 @@ class OIDC:
         email = (info.get('email') or '').strip().lower()
         if not email:
             raise SSOError('Your identity provider did not share an email address with Cairn.')
-        if info.get('email_verified') is False:
+        # An identity provider that says the address is not verified is refused (false, or the string "false", which some send).
+        # A provider that doesn't report email_verified at all is accepted: many don't, and the account must already exist or
+        # CAIRN_OIDC_NEW_USER_ROLE be set. Restrict CAIRN_OIDC_ALLOWED_DOMAINS if you don't trust the provider's addresses.
+        verified = info.get('email_verified')
+        if verified is False or (isinstance(verified, str) and verified.strip().lower() == 'false'):
             raise SSOError('Your email address is not verified with the identity provider.')
         if self.domains and email.rsplit('@', 1)[-1] not in self.domains:
             raise SSOError('Your email domain is not allowed to sign in to Cairn.')

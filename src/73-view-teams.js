@@ -39,7 +39,7 @@
         <div class="actions"><button class="btn" data-act="team-edit" data-id="${esc(t.id)}">Edit</button><button class="btn danger" data-act="team-del" data-id="${esc(t.id)}">Delete</button></div></div>
       <div class="split"><div class="stack">
         <section class="card flush"><div class="card-h pad"><h2>Assets this team owns</h2><span class="cnt">${assets.length}</span></div>
-          ${assets.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Status</th><th>Tier</th><th>Owner</th></tr></thead><tbody>${assets.map((a) => `<tr data-href="#/asset/${a.id}"><td>${alink(a)}</td><td>${pill(a.status)}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${person(a.owner, true)}</td></tr>`).join('')}</tbody></table></div>` : empty('This team doesn’t own any assets yet. Choose it as the “Owning team” when you edit an asset.')}</section>
+          ${assets.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Status</th><th>Tier</th><th>Owner</th></tr></thead><tbody>${assets.map((a) => `<tr data-href="#/asset/${esc(a.id)}"><td>${alink(a)}</td><td>${pill(a.status)}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${person(a.owner, true)}</td></tr>`).join('')}</tbody></table></div>` : empty('This team doesn’t own any assets yet. Choose it as the “Owning team” when you edit an asset.')}</section>
         <section class="card"><div class="card-h"><h2>Open tasks routed to this team</h2><span class="cnt">${tasks.length}</span></div>
           ${tasks.length ? tasks.map(taskFull).join('') : empty('Nothing is waiting on this team. Tasks appear here when a workflow step is routed to the team.')}</section>
       </div>
@@ -50,7 +50,7 @@
   function teamForm(t) {
     const isNew = !t;
     t = t || { name: '', description: '', leads: [db.currentUser], members: [db.currentUser] };
-    const box = (name, sel) => db.users.map((u) => `<label class="chk"><input type="checkbox" name="${name}" value="${u.id}" ${(sel || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('');
+    const box = (name, sel) => db.users.map((u) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(u.id)}" ${(sel || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('');
     openModal(`<form data-form="team" data-id="${isNew ? '' : esc(t.id)}" class="mform"><h2>${isNew ? 'New team' : 'Edit team'}</h2>
       <label>Name<input name="name" required maxlength="80" value="${esc(t.name)}" placeholder="e.g. Finance Data"></label>
       <label>What does this team look after?<textarea name="description" rows="2" maxlength="300">${esc(t.description)}</textarea></label>

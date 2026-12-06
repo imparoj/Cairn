@@ -24,7 +24,7 @@
     const unread = mine.filter((n) => !n.read).length;
     const c = $('#bellCount'); c.textContent = unread > 9 ? '9+' : unread; c.classList.toggle('hidden', !unread);
     $('#bellMenu').innerHTML = `<div class="card-h" style="padding:6px 8px 4px;margin:0"><b>Notifications</b>${unread ? '<button class="btn sm ghost" data-act="notif-all">Mark all read</button>' : ''}</div>
-      ${mine.slice(0, 12).map((n) => `<a href="${esc(n.href)}" class="notif ${n.read ? '' : 'unread'}" data-act="notif-open" data-id="${n.id}"><span class="ndot"></span><span class="grow">${esc(n.text)}<span class="faint small" style="display:block">${ago(n.at)}</span></span></a>`).join('') || '<div class="empty">You’re all caught up.</div>'}`;
+      ${mine.slice(0, 12).map((n) => `<a href="${esc(n.href)}" class="notif ${n.read ? '' : 'unread'}" data-act="notif-open" data-id="${esc(n.id)}"><span class="ndot"></span><span class="grow">${esc(n.text)}<span class="faint small" style="display:block">${ago(n.at)}</span></span></a>`).join('') || '<div class="empty">You’re all caught up.</div>'}`;
   }
 
   function parseHash() {

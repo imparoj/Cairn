@@ -7,7 +7,9 @@ revision counter, so clients can fetch only what changed since their last sync.
 import hashlib
 import hmac
 import json
+import math
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -23,6 +25,7 @@ ROLES = ['viewer', 'editor', 'steward', 'admin']
 ROLE_LABEL = {'viewer': 'Viewer', 'editor': 'Editor', 'steward': 'Steward', 'admin': 'Admin'}
 PBKDF2_ROUNDS = 240_000
 SESSION_DAYS = 7
+SEEDED_FLAG = 'workspaceSeeded'
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS items (coll TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL,
@@ -63,6 +66,7 @@ class Store:
             c.executescript(SCHEMA)
             if not c.execute('SELECT 1 FROM search LIMIT 1').fetchone():
                 self._index(c, self.load_items(c, 'assets'))
+        self.seeded()  # installs from before the flag: a workspace that already holds assets is marked as set up
 
     def raw(self):
         c = sqlite3.connect(self.path, timeout=15)
@@ -87,6 +91,16 @@ class Store:
     def set_meta(self, c, k, v):
         c.execute('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', (k, str(v)))
 
+    def secret(self, name):
+        """A random secret kept in the workspace database (made on first use), for signing cookies."""
+        k = 'secret_' + name
+        with self.db() as c:
+            v = self.meta(c, k)
+            if not v:
+                v = secrets.token_hex(32)
+                self.set_meta(c, k, v)
+            return v
+
     def meta_value(self, k):
         with self.db() as c:
             return self.meta(c, k)
@@ -99,14 +113,53 @@ class Store:
 
     # ---------- workspace ----------
     def is_empty(self):
+        """No assets right now. Use seeded() to ask whether the workspace has been set up: a workspace that starts
+        with no assets by design (CAIRN_DEMO=0) is empty but seeded."""
         with self.db() as c:
             return not c.execute('SELECT 1 FROM items WHERE coll="assets" AND deleted=0 LIMIT 1').fetchone()
+
+    def seeded(self):
+        """The workspace has been set up: loaded (first run or import) or started empty. Once true it stays true, even if
+        every asset is deleted, until an admin resets the demo. A database that already holds assets counts as seeded
+        (and is marked, for installs from before this flag)."""
+        with self.db() as c:
+            if self.meta(c, SEEDED_FLAG):
+                return True
+            if self.meta(c, 'started') or c.execute('SELECT 1 FROM items WHERE coll="assets" AND deleted=0 LIMIT 1').fetchone():
+                self.set_meta(c, SEEDED_FLAG, '1')  # 'started': a workspace begun empty by an earlier version
+                return True
+            return False
+
+    def mark_seeded(self):
+        with self.db() as c:
+            self.set_meta(c, SEEDED_FLAG, '1')
+
+    def clear_seeded(self):
+        with self.db() as c:
+            c.execute('DELETE FROM meta WHERE k=?', (SEEDED_FLAG,))
 
     def load_items(self, c, coll):
         return [json.loads(r['data']) for r in c.execute('SELECT data FROM items WHERE coll=? AND deleted=0 ORDER BY seq', (coll,))]
 
-    def workspace(self, user_id=None):
-        """The whole workspace as the client expects it (notifications filtered to the user),
+    def _hide_access_details(self, c, user_id, role, out, revs):
+        """Everyone below a steward sees only the access requests they are part of, the tasks that route them, and an
+        activity feed that says only that access changed (never who asked, why, or why it ended)."""
+        import access
+        if role is not None and access.RANK.get(role, 0) < access.RANK['steward']:
+            assets = {a['id']: a for a in out['assets']}
+            teams = {t['id']: t for t in out['teams']}
+            everyone, all_tasks = out['access'], out['tasks']
+            keep = access.visible(everyone, user_id, role, assets, teams, all_tasks)
+            out['access'] = keep
+            revs['access'] = {x['id']: revs['access'][x['id']] for x in keep if x['id'] in revs['access']}
+            out['tasks'] = access.visible_tasks(all_tasks, all_tasks, everyone, user_id, role, assets, teams)
+            revs['tasks'] = {t['id']: revs['tasks'][t['id']] for t in out['tasks'] if t['id'] in revs['tasks']}
+        names = access.access_run_names(out.get('workflows'))
+        out['activity'] = [access.generic_activity(e, names) for e in out['activity']]
+
+    def workspace(self, user_id=None, role=None):
+        """The whole workspace as the client expects it (notifications filtered to the user, and with `role`, access
+        requests, their tasks and the activity feed filtered to what that person may see),
         plus the revision of every item for optimistic concurrency."""
         with self.db() as c:
             out = {'version': int(self.meta(c, 'schema', 3) or 3)}
@@ -122,6 +175,8 @@ class Store:
                 out[coll] = items
                 revs[coll] = rv
             out['views'] = {v['id']: v.get('list', []) for v in out['views']}
+            if role is not None:
+                self._hide_access_details(c, user_id, role, out, revs)
             return out, self.rev(c), revs
 
     def collections(self, names):
@@ -129,7 +184,7 @@ class Store:
         with self.db() as c:
             return {n: self.load_items(c, n) for n in names}
 
-    def changes_since(self, since, user_id=None):
+    def changes_since(self, since, user_id=None, role=None):
         with self.db() as c:
             rows = c.execute('SELECT coll, id, data, deleted, rev, updated_by FROM items WHERE rev>? ORDER BY seq', (since,)).fetchall()
             out, revs = {}, {}
@@ -144,7 +199,33 @@ class Store:
                     bucket['upsert'].append(d)
                     bucket['by'][r['id']] = r['updated_by']
                     revs.setdefault(r['coll'], {})[r['id']] = r['rev']
+            if role is not None:
+                self._hide_access_changes(c, user_id, role, out, revs)
             return out, self.rev(c), revs
+
+    def _hide_access_changes(self, c, user_id, role, out, revs):
+        """The same rule as workspace(), applied to what changed since a revision."""
+        import access
+        if 'activity' in out:
+            names = access.access_run_names(self.load_items(c, 'workflows'))
+            out['activity']['upsert'] = [access.generic_activity(e, names) for e in out['activity']['upsert']]
+        if access.RANK.get(role, 0) >= access.RANK['steward'] or not ({'access', 'tasks'} & set(out)):
+            return
+        everyone, all_tasks = self.load_items(c, 'access'), self.load_items(c, 'tasks')
+        assets = {a['id']: a for a in self.load_items(c, 'assets')}
+        teams = {t['id']: t for t in self.load_items(c, 'teams')}
+        if 'access' in out:
+            keep = access.visible(out['access']['upsert'], user_id, role, assets, teams, all_tasks)
+            ids = {x['id'] for x in keep}
+            out['access']['upsert'] = keep
+            out['access']['by'] = {i: v for i, v in out['access']['by'].items() if i in ids}
+            revs['access'] = {i: v for i, v in revs.get('access', {}).items() if i in ids}
+        if 'tasks' in out:
+            tasks = access.visible_tasks(out['tasks']['upsert'], all_tasks, everyone, user_id, role, assets, teams)
+            ids = {t['id'] for t in tasks}
+            out['tasks']['upsert'] = tasks
+            out['tasks']['by'] = {i: v for i, v in out['tasks']['by'].items() if i in ids}
+            revs['tasks'] = {i: v for i, v in revs.get('tasks', {}).items() if i in ids}
 
     def item_revs(self, c, coll, ids):
         out = {}
@@ -398,8 +479,10 @@ class Store:
             c.commit()
 
     # ---------- backups ----------
-    def backup(self, dest_dir, keep=14, label='manual'):
-        """Copy the live database with SQLite's online-backup API (safe while Cairn runs). Keeps the newest `keep`."""
+    def backup(self, dest_dir, keep=14, label='manual', group=None):
+        """Copy the live database with SQLite's online-backup API (safe while Cairn runs). Keeps the newest `keep`.
+        With group='auto' (or 'manual', 'pre-import'...) only backups of that kind are counted and removed, so one kind of
+        backup never pushes another out. Without a group, every backup in the folder counts."""
         os.makedirs(dest_dir, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
         path = os.path.join(dest_dir, f'cairn-{stamp}-{label}.db')
@@ -410,7 +493,8 @@ class Store:
         finally:
             src.close()
             dst.close()
-        for old in self.backups(dest_dir)[keep:]:
+        mine = [b for b in self.backups(dest_dir) if group is None or b['kind'] == group]
+        for old in mine[keep:]:
             try:
                 os.remove(old['path'])
             except OSError:
@@ -425,7 +509,8 @@ class Store:
         for f in os.listdir(dest_dir):
             if f.startswith('cairn-') and f.endswith('.db'):
                 p = os.path.join(dest_dir, f)
-                out.append({'file': f, 'path': p, 'bytes': os.path.getsize(p),
+                kind = re.sub(r'^cairn-\d{8}-\d{6}-', '', f)[:-3]  # the label: auto, manual, pre-import...
+                out.append({'file': f, 'path': p, 'bytes': os.path.getsize(p), 'kind': kind,
                             'at': datetime.fromtimestamp(os.path.getmtime(p), timezone.utc).isoformat()})
         return sorted(out, key=lambda b: b['file'], reverse=True)
 
@@ -506,20 +591,102 @@ class Store:
 
 
 class RateLimiter:
-    """Allows `n` failures per key per `window` seconds."""
+    """Allows `n` failures per key per `window` seconds. Keys with no recent failures are dropped, and the table is capped."""
+    MAX_KEYS = 10_000
+
     def __init__(self, n=5, window=300):
         self.n, self.window, self.hits, self.lock = n, window, {}, threading.Lock()
+
+    def _prune(self, t):
+        for k in [k for k, v in self.hits.items() if not v or t - v[-1] >= self.window]:
+            del self.hits[k]
+        while len(self.hits) > self.MAX_KEYS:
+            del self.hits[next(iter(self.hits))]
 
     def blocked(self, key):
         with self.lock:
             t = time.time()
             self.hits[key] = [x for x in self.hits.get(key, []) if t - x < self.window]
-            return len(self.hits[key]) >= self.n
+            hit = len(self.hits[key]) >= self.n
+            if not self.hits[key]:
+                del self.hits[key]
+            return hit
 
     def fail(self, key):
         with self.lock:
-            self.hits.setdefault(key, []).append(time.time())
+            t = time.time()
+            if len(self.hits) >= self.MAX_KEYS:
+                self._prune(t)
+            self.hits.setdefault(key, []).append(t)
 
     def clear(self, key):
         with self.lock:
             self.hits.pop(key, None)
+
+
+class LoginGuard:
+    """Slows down password guessing without letting one person lock another out for long.
+
+    Per account: the first `free` wrong passwords cost nothing; after that each further failure doubles the wait before the
+    next try (1 s, 2 s, 4 s ... up to `max_wait`), and a correct password resets it. Tries made during a wait are refused
+    without making the wait longer.
+    Per address: past `ip_limit` failures in `ip_window` seconds, across all accounts, each further failure doubles a pause for that
+    address (a slowdown rather than a block, so one bad actor behind a shared address doesn't lock everyone else out for long).
+    Whatever has gone quiet is forgotten, and both tables are capped, so an attacker can't grow them without limit."""
+    MAX_KEYS = 10_000
+
+    def __init__(self, free=5, max_wait=60, forget=3600, ip_limit=30, ip_window=600, clock=time.time):
+        self.free, self.max_wait, self.forget, self.ip_limit, self.ip_window, self.clock = free, max_wait, forget, ip_limit, ip_window, clock
+        self.accounts, self.ips, self.lock = {}, {}, threading.Lock()  # accounts: key -> [failures, blocked_until, last_failure]; ips: ip -> [times]
+
+    def _prune(self, t):
+        for k in [k for k, v in self.accounts.items() if t - v[2] > self.forget]:
+            del self.accounts[k]
+        for k in [k for k, v in self.ips.items() if not v or t - v[-1] > self.ip_window]:
+            del self.ips[k]
+        for table in (self.accounts, self.ips):
+            while len(table) > self.MAX_KEYS:
+                del table[next(iter(table))]
+
+    def wait(self, email, ip, known=False):
+        """Seconds until this sign-in may be tried, with the reason ('account' or 'address'); (0, None) if it may be tried now.
+        A browser that has signed in to this account before (known) skips the account's wait: someone guessing passwords can't lock
+        the real person out of their usual browser. It is still slowed by the address limit."""
+        key = (email or '').strip().lower()
+        with self.lock:
+            t = self.clock()
+            recent = [x for x in self.ips.get(ip, []) if t - x < self.ip_window]
+            if recent:
+                self.ips[ip] = recent
+            else:
+                self.ips.pop(ip, None)
+            if len(recent) > self.ip_limit:  # a slowdown, not a block: each failure past the limit doubles the pause (up to max_wait)
+                rem = recent[-1] + min(self.max_wait, 2 ** (len(recent) - self.ip_limit - 1)) - t
+                if rem > 0:
+                    return max(1, math.ceil(rem)), 'address'
+            acc = None if known else self.accounts.get(key)
+            if acc and acc[1] > t:
+                return max(1, math.ceil(acc[1] - t)), 'account'
+            return 0, None
+
+    def fail(self, email, ip, known=False):
+        key = (email or '').strip().lower()
+        with self.lock:
+            t = self.clock()
+            if len(self.accounts) >= self.MAX_KEYS or len(self.ips) >= self.MAX_KEYS:
+                self._prune(t)
+            if known:  # a known browser's mistakes slow its address down but never lock the account for anyone else
+                self.ips.setdefault(ip, []).append(t)
+                return
+            acc = self.accounts.get(key)
+            if not acc or t - acc[2] > self.forget:
+                acc = self.accounts[key] = [0, 0.0, t]
+            acc[0] += 1
+            acc[2] = t
+            if acc[0] >= self.free:
+                acc[1] = t + min(self.max_wait, 2 ** (acc[0] - self.free))
+            self.ips.setdefault(ip, []).append(t)
+
+    def success(self, email):
+        with self.lock:
+            self.accounts.pop((email or '').strip().lower(), None)

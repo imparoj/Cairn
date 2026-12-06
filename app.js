@@ -364,7 +364,7 @@
     }
   }
   function touchSnapshot() {
-    if (!db || !db.kpis) return;
+    if (!db || !db.kpis || (API.on && !can('steward'))) return;
     const values = {};
     Object.keys(KPI_METRICS).forEach((m) => (values[m] = +metricValue(m).toFixed(1)));
     const last = db.snapshots[db.snapshots.length - 1];
@@ -372,6 +372,7 @@
     if (db.snapshots.length > 90) db.snapshots.shift();
   }
   function seedSnapshots() {
+    if (API.on && !can('steward')) return;  // on a server, KPI snapshots are recorded by stewards and admins (the server ignores anyone else's)
     if (db.snapshots.length) { touchSnapshot(); return; }
     const keys = Object.keys(KPI_METRICS);
     for (let w = 8; w >= 1; w--) {
@@ -540,10 +541,10 @@
   }
 
   /* ---------------- small renderers ---------------- */
-  const typeBadge = (t, lg) => { const m = TYPE_META[t] || { color: '#777', abbr: '?' }; return `<span class="tb${lg ? ' lg' : ''}" style="--t:${m.color}" title="${esc(t)}">${m.abbr}</span>`; };
-  const pill = (s, cls) => `<span class="pill ${cls || STATUS_CLS[s] || 'grey'}">${esc(s)}</span>`;
+  const typeBadge = (t, lg) => { const m = TYPE_META[t] || { color: '#777', abbr: '?' }; return `<span class="tb${lg ? ' lg' : ''}" style="--t:${esc(m.color)}" title="${esc(t)}">${esc(m.abbr)}</span>`; };
+  const pill = (s, cls) => `<span class="pill ${esc(cls || STATUS_CLS[s] || 'grey')}">${esc(s)}</span>`;
   const chip = (c) => `<span class="chip ${esc(c)}">${esc(c)}</span>`;
-  const tierBadge = (t) => (t ? `<span class="tier t${t}" title="Criticality tier ${t}">T${t} · ${TIERS[t]}</span>` : '');
+  const tierBadge = (t) => { const n = [1, 2, 3, 4].includes(Number(t)) ? Number(t) : 0; return n ? `<span class="tier t${n}" title="Criticality tier ${n}">T${n} · ${esc(TIERS[n])}</span>` : ''; };
   const certBadge = (a) => (a.certified ? `<span class="cert" title="Certified by ${esc(uname(a.certified.by))} on ${fmtDate(a.certified.at)}">${ic('cert')}Certified</span>` : '');
   const scoreChip = (v) => (v == null ? '<span class="faint">—</span>' : `<span class="score ${scoreCls(v)}">${v.toFixed(1)}%</span>`);
   const initials = (n) => n.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
@@ -553,7 +554,7 @@
     return `<span class="avatar${sm ? ' sm' : ''}" style="--a:${AVATAR_COLORS[idx]}" title="${esc(u.name)}">${esc(initials(u.name))}</span>`;
   }
   const person = (uidv, sm) => { const u = U(uidv); return u ? `<span class="person">${avatar(uidv, sm)}<span>${esc(u.name)}</span></span>` : '<span class="faint">Unassigned</span>'; };
-  const alink = (a) => (a ? `<a class="alink" href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}</a>` : '<span class="faint">(deleted)</span>');
+  const alink = (a) => (a ? `<a class="alink" href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}</a>` : '<span class="faint">(deleted)</span>');
   const empty = (t) => `<div class="empty">${esc(t)}</div>`;
   function spark(vals, thr, w = 110, h = 28, color) {
     if (vals.length < 2) return '';
@@ -645,7 +646,7 @@
     const unread = mine.filter((n) => !n.read).length;
     const c = $('#bellCount'); c.textContent = unread > 9 ? '9+' : unread; c.classList.toggle('hidden', !unread);
     $('#bellMenu').innerHTML = `<div class="card-h" style="padding:6px 8px 4px;margin:0"><b>Notifications</b>${unread ? '<button class="btn sm ghost" data-act="notif-all">Mark all read</button>' : ''}</div>
-      ${mine.slice(0, 12).map((n) => `<a href="${esc(n.href)}" class="notif ${n.read ? '' : 'unread'}" data-act="notif-open" data-id="${n.id}"><span class="ndot"></span><span class="grow">${esc(n.text)}<span class="faint small" style="display:block">${ago(n.at)}</span></span></a>`).join('') || '<div class="empty">You’re all caught up.</div>'}`;
+      ${mine.slice(0, 12).map((n) => `<a href="${esc(n.href)}" class="notif ${n.read ? '' : 'unread'}" data-act="notif-open" data-id="${esc(n.id)}"><span class="ndot"></span><span class="grow">${esc(n.text)}<span class="faint small" style="display:block">${ago(n.at)}</span></span></a>`).join('') || '<div class="empty">You’re all caught up.</div>'}`;
   }
 
   function parseHash() {
@@ -713,16 +714,16 @@
   function stat(lbl, val, hint, cls) { return `<div class="stat"><div class="lbl">${lbl}</div><div class="val ${cls || ''}">${val}</div><div class="hint">${hint}</div></div>`; }
   function actRow(e) {
     const a = e.assetId && A(e.assetId);
-    const target = a ? `<a href="#/asset/${a.id}">${esc(a.name)}</a>` : `<b>${esc(e.assetName)}</b>`;
+    const target = a ? `<a href="#/asset/${esc(a.id)}">${esc(a.name)}</a>` : `<b>${esc(e.assetName)}</b>`;
     return `<div class="row">${avatar(e.user, true)}<div class="grow"><div><b>${esc(uname(e.user))}</b> ${esc(e.verb)} ${target}${e.detail ? ` <span class="faint">— ${esc(e.detail)}</span>` : ''}</div><div class="faint small">${ago(e.at)}</div></div></div>`;
   }
   function taskRowCompact(t) {
     const a = A(t.assetId);
-    return `<div class="row"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow"><a href="#/tasks" class="ellipsis" style="display:block;color:var(--text);font-weight:500">${esc(t.title)}</a><div class="faint small">${a ? esc(a.name) + ' · ' : ''}${ago(t.createdAt)}</div></div>${t.severity ? pill(t.severity, SEV_CLS[t.severity]) : dueLabel(t)}</div>`;
+    return `<div class="row"><span class="pill ${TASK_CLS[t.type] || 'info'}">${esc(TASK_LABEL[t.type] || t.type)}</span><div class="grow"><a href="#/tasks" class="ellipsis" style="display:block;color:var(--text);font-weight:500">${esc(t.title)}</a><div class="faint small">${a ? esc(a.name) + ' · ' : ''}${ago(t.createdAt)}</div></div>${t.severity ? pill(t.severity, SEV_CLS[t.severity]) : dueLabel(t)}</div>`;
   }
   function annCard(n, withAsset) {
     const a = A(n.assetId);
-    return `<div class="ann k-${n.kind.toLowerCase()}"><div class="ann-h">${ic('megaphone')}<b>${esc(n.title)}</b><span class="pill ${n.kind === 'Outage' ? 'bad' : n.kind === 'Change' ? 'warn' : 'info'}">${esc(n.kind)}</span></div>
+    return `<div class="ann k-${esc(n.kind.toLowerCase())}"><div class="ann-h">${ic('megaphone')}<b>${esc(n.title)}</b><span class="pill ${n.kind === 'Outage' ? 'bad' : n.kind === 'Change' ? 'warn' : 'info'}">${esc(n.kind)}</span></div>
       <div class="small">${esc(n.body)}</div><div class="faint small" style="margin-top:4px">${withAsset && a ? alink(a) + ' · ' : ''}${esc(uname(n.by))} · until ${fmtDate(n.end + 'T12:00:00')}</div></div>`;
   }
   function vHome() {
@@ -740,7 +741,7 @@
     const greet = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
     return `
     <div class="page-head"><div><h1>Workspace overview</h1><p class="sub">Governance health across ${db.domains.length} domains, ${db.products.length} data products and ${db.communities.length} communities.</p></div></div>
-    ${(db.views[db.currentUser] || []).filter(A).length ? `<div class="recent"><span class="faint small">Recently viewed</span>${db.views[db.currentUser].map(A).filter(Boolean).slice(0, 6).map((a) => `<a class="rchip" href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span></a>`).join('')}</div>` : ''}
+    ${(db.views[db.currentUser] || []).filter(A).length ? `<div class="recent"><span class="faint small">Recently viewed</span>${db.views[db.currentUser].map(A).filter(Boolean).slice(0, 6).map((a) => `<a class="rchip" href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span></a>`).join('')}</div>` : ''}
     <div class="stats">
       ${stat('Assets cataloged', db.assets.length, `${db.assets.filter((a) => a.certified).length} certified · ${db.relations.length} relations`)}
       ${stat('Glossary accepted', pct(acc / terms.length), `${acc} of ${terms.length} terms & KPIs`)}
@@ -844,7 +845,7 @@
       ${editing ? bulkBanner(list, shown) : ''}
       ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr>${editing ? `<th class="sel"><input type="checkbox" id="bulkPage" data-act-change="bulk-page" aria-label="Select all ${shown.length} shown" ${allShown ? 'checked' : ''}></th>` : ''}<th>Name</th><th>Domain</th><th>Tier</th><th>Status</th><th>Steward</th><th class="r">Quality</th></tr></thead><tbody>${shown.map((a) => {
         const p = parentOf(a.id);
-        return `<tr data-href="#/asset/${a.id}" class="${BULK.sel.has(a.id) ? 'picked' : ''}">${editing ? `<td class="sel"><input type="checkbox" data-act-change="bulk-toggle" data-id="${a.id}" aria-label="Select ${esc(a.name)}" ${BULK.sel.has(a.id) ? 'checked' : ''}></td>` : ''}<td><div class="nm">${typeBadge(a.type)}<div style="min-width:0"><a href="#/asset/${a.id}">${esc(a.name)}</a> ${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}<div class="faint small">${esc(a.type)}${p ? ' · in ' + esc(p.name) : ''}${a.classifications.length ? ' · ' + a.classifications.map(esc).join(', ') : ''}${a.ownerTeam && T(a.ownerTeam) ? ' · ' + esc(T(a.ownerTeam).name) : ''}${a.followers.length ? ` · ★ ${a.followers.length}` : ''}</div></div></div></td><td>${esc((D(a.domainId) || {}).name || '—')}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${pill(a.status)}</td><td>${person(a.steward, true)}</td><td class="r">${scoreChip(score(a.id))}</td></tr>`;
+        return `<tr data-href="#/asset/${esc(a.id)}" class="${BULK.sel.has(a.id) ? 'picked' : ''}">${editing ? `<td class="sel"><input type="checkbox" data-act-change="bulk-toggle" data-id="${esc(a.id)}" aria-label="Select ${esc(a.name)}" ${BULK.sel.has(a.id) ? 'checked' : ''}></td>` : ''}<td><div class="nm">${typeBadge(a.type)}<div style="min-width:0"><a href="#/asset/${esc(a.id)}">${esc(a.name)}</a> ${a.certified ? `<span class="cert-dot" title="Certified">${ic('cert')}</span>` : ''}<div class="faint small">${esc(a.type)}${p ? ' · in ' + esc(p.name) : ''}${a.classifications.length ? ' · ' + a.classifications.map(esc).join(', ') : ''}${a.ownerTeam && T(a.ownerTeam) ? ' · ' + esc(T(a.ownerTeam).name) : ''}${a.followers.length ? ` · ★ ${a.followers.length}` : ''}</div></div></div></td><td>${esc((D(a.domainId) || {}).name || '—')}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${pill(a.status)}</td><td>${person(a.steward, true)}</td><td class="r">${scoreChip(score(a.id))}</td></tr>`;
       }).join('')}</tbody></table></div>${list.length > shown.length ? `<div class="cat-more"><span class="faint small">Showing ${shown.length} of ${list.length}</span><button class="btn sm" data-act="cat-more">Show ${Math.min(100, list.length - shown.length)} more</button></div>` : ''}` : empty('No assets match these filters.')}</section>
       ${editing ? bulkBar(list) : ''}`;
     const pg = $('#bulkPage'); if (pg) pg.indeterminate = !allShown && shown.some((a) => BULK.sel.has(a.id));
@@ -869,34 +870,34 @@
     const following = a.followers.includes(db.currentUser), up = a.votes.up.includes(db.currentUser), down = a.votes.down.includes(db.currentUser);
     const ce = contractEval(a);
     return `
-    <div class="crumbs"><a href="#/domains">Domains</a> / ${c ? esc(c.name) + ' / ' : ''}${d ? `<a href="#/catalog?domain=${d.id}">${esc(d.name)}</a>` : ''}${p ? ` / <a href="#/asset/${p.id}">${esc(p.name)}</a>` : ''}</div>
-    ${activeAnnouncements(a.id).map((n) => `<div class="ann-banner k-${n.kind.toLowerCase()}">${ic('megaphone')}<div class="grow"><b>${esc(n.title)}</b> — ${esc(n.body)} <span class="faint small">(${esc(uname(n.by))}, until ${fmtDate(n.end + 'T12:00:00')})</span></div><button class="xbtn" data-act="del-ann" data-id="${n.id}" title="Remove announcement">×</button></div>`).join('')}
+    <div class="crumbs"><a href="#/domains">Domains</a> / ${c ? esc(c.name) + ' / ' : ''}${d ? `<a href="#/catalog?domain=${esc(d.id)}">${esc(d.name)}</a>` : ''}${p ? ` / <a href="#/asset/${esc(p.id)}">${esc(p.name)}</a>` : ''}</div>
+    ${activeAnnouncements(a.id).map((n) => `<div class="ann-banner k-${esc(n.kind.toLowerCase())}">${ic('megaphone')}<div class="grow"><b>${esc(n.title)}</b> — ${esc(n.body)} <span class="faint small">(${esc(uname(n.by))}, until ${fmtDate(n.end + 'T12:00:00')})</span></div><button class="xbtn" data-act="del-ann" data-id="${esc(n.id)}" title="Remove announcement">×</button></div>`).join('')}
     ${a.live && (a.live.anomalies || []).length ? `<div class="notice anomaly"><div class="grow"><b>Anomaly in the latest scan:</b> ${a.live.anomalies.map(esc).join('; ')}.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
-    ${a.live && (a.live.detected || []).length && !sensitive(a) ? `<div class="notice detect"><div class="grow"><b>Looks like personal data:</b> ${esc(a.live.detected[0].type.toLowerCase())}s in ${a.live.detected[0].share}% of sampled values, but it isn’t classified.</div><button class="btn sm primary" data-act="apply-cls" data-id="${a.id}" data-cls="${a.live.detected[0].suggest}">Classify as ${a.live.detected[0].suggest}</button></div>` : ''}
-    ${a.workflow ? workflowPanel(a) : a.status === 'Under Review' && openTask ? `<div class="notice"><div class="grow">Awaiting approval from ${esc(uname(openTask.assignee))}${(a.reviewers || []).length > 1 ? ` (reviewers: ${a.reviewers.map(uname).map(esc).join(', ')})` : ''}.</div>${canDecide(openTask) ? `<button class="btn sm" data-act="wf" data-id="${a.id}" data-op="reject">Reject</button><button class="btn sm primary" data-act="wf" data-id="${a.id}" data-op="approve">Approve</button>` : '<span class="small">Only reviewers can decide.</span>'}</div>` : ''}
+    ${a.live && (a.live.detected || []).length && !sensitive(a) ? `<div class="notice detect"><div class="grow"><b>Looks like personal data:</b> ${esc(a.live.detected[0].type.toLowerCase())}s in ${esc(a.live.detected[0].share)}% of sampled values, but it isn’t classified.</div><button class="btn sm primary" data-act="apply-cls" data-id="${esc(a.id)}" data-cls="${esc(a.live.detected[0].suggest)}">Classify as ${a.live.detected[0].suggest}</button></div>` : ''}
+    ${a.workflow ? workflowPanel(a) : a.status === 'Under Review' && openTask ? `<div class="notice"><div class="grow">Awaiting approval from ${esc(uname(openTask.assignee))}${(a.reviewers || []).length > 1 ? ` (reviewers: ${a.reviewers.map(uname).map(esc).join(', ')})` : ''}.</div>${canDecide(openTask) ? `<button class="btn sm" data-act="wf" data-id="${esc(a.id)}" data-op="reject">Reject</button><button class="btn sm primary" data-act="wf" data-id="${esc(a.id)}" data-op="approve">Approve</button>` : '<span class="small">Only reviewers can decide.</span>'}</div>` : ''}
     <div class="ahead">${typeBadge(a.type, true)}
-      <div class="t"><h1>${esc(a.name)} ${pill(a.status)} ${certBadge(a)} ${ce ? `<a href="#/asset/${a.id}/contract" class="pill ${ce.ok ? 'ok' : 'bad'}" style="text-decoration:none">${ce.ok ? 'Contract honored' : 'Contract breached'}</a>` : ''}</h1>
-        <div class="meta">${esc(a.type)} · ${esc(d ? d.name : 'No domain')} ${a.tier ? '· ' + tierBadge(a.tier) : ''} · <a href="#/asset/${a.id}/history">${vfmt(a.version)}</a> · updated ${ago(a.updatedAt)}</div></div>
+      <div class="t"><h1>${esc(a.name)} ${pill(a.status)} ${certBadge(a)} ${ce ? `<a href="#/asset/${esc(a.id)}/contract" class="pill ${ce.ok ? 'ok' : 'bad'}" style="text-decoration:none">${ce.ok ? 'Contract honored' : 'Contract breached'}</a>` : ''}</h1>
+        <div class="meta">${esc(a.type)} · ${esc(d ? d.name : 'No domain')} ${a.tier ? '· ' + tierBadge(a.tier) : ''} · <a href="#/asset/${esc(a.id)}/history">${vfmt(a.version)}</a> · updated ${ago(a.updatedAt)}</div></div>
       <div class="actions">
-        <button class="btn ${following ? 'on' : ''}" data-act="follow" data-id="${a.id}" title="${following ? 'Stop following' : 'Follow to see changes on your home page'}">${ic('star')}${following ? 'Following' : 'Follow'}<span class="cnt">${a.followers.length}</span></button>
-        <span class="votes"><button class="vbtn ${up ? 'on' : ''}" data-act="vote" data-dir="up" data-id="${a.id}" title="Useful">${ic('up')}${a.votes.up.length}</button><button class="vbtn ${down ? 'on' : ''}" data-act="vote" data-dir="down" data-id="${a.id}" title="Not useful">${ic('down')}${a.votes.down.length}</button></span>
-        ${accessButton(a)}${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${a.id}">Edit</button>
+        <button class="btn ${following ? 'on' : ''}" data-act="follow" data-id="${esc(a.id)}" title="${following ? 'Stop following' : 'Follow to see changes on your home page'}">${ic('star')}${following ? 'Following' : 'Follow'}<span class="cnt">${a.followers.length}</span></button>
+        <span class="votes"><button class="vbtn ${up ? 'on' : ''}" data-act="vote" data-dir="up" data-id="${esc(a.id)}" title="Useful">${ic('up')}${a.votes.up.length}</button><button class="vbtn ${down ? 'on' : ''}" data-act="vote" data-dir="down" data-id="${esc(a.id)}" title="Not useful">${ic('down')}${a.votes.down.length}</button></span>
+        ${accessButton(a)}${wfButtons(a)}<button class="btn" data-act="edit-asset" data-id="${esc(a.id)}">Edit</button>
         <details class="menu"><summary class="btn">More ▾</summary><div class="menu-list">
-          <button data-act="announce" data-id="${a.id}">Post announcement</button>
-          <button data-act="report-issue" data-id="${a.id}">Report incident</button>
-          <button data-act="suggest" data-id="${a.id}">Suggest a description change</button>
-          ${a.type === 'Table' ? `<button data-act="edit-contract" data-id="${a.id}">${a.contract ? 'Edit data contract' : 'Create data contract'}</button>` : ''}
-          ${a.status === 'Accepted' ? (!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '' : `<button data-act="request-cert" data-id="${a.id}">Request certification</button>`) : `<button data-act="certify" data-id="${a.id}">${a.certified ? 'Revoke certification' : 'Certify asset'}</button>`) : ''}
-          <button data-act="add-to-product" data-id="${a.id}">Add to data product</button>
-          <button data-act="ask-about" data-id="${a.id}">Ask Cairn what this affects</button>
-          <button class="danger" data-act="delete-asset" data-id="${a.id}">Delete asset</button></div></details>
+          <button data-act="announce" data-id="${esc(a.id)}">Post announcement</button>
+          <button data-act="report-issue" data-id="${esc(a.id)}">Report incident</button>
+          <button data-act="suggest" data-id="${esc(a.id)}">Suggest a description change</button>
+          ${a.type === 'Table' ? `<button data-act="edit-contract" data-id="${esc(a.id)}">${a.contract ? 'Edit data contract' : 'Create data contract'}</button>` : ''}
+          ${a.status === 'Accepted' ? (!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '' : `<button data-act="request-cert" data-id="${esc(a.id)}">Request certification</button>`) : `<button data-act="certify" data-id="${esc(a.id)}">${a.certified ? 'Revoke certification' : 'Certify asset'}</button>`) : ''}
+          <button data-act="add-to-product" data-id="${esc(a.id)}">Add to data product</button>
+          <button data-act="ask-about" data-id="${esc(a.id)}">Ask Cairn what this affects</button>
+          <button class="danger" data-act="delete-asset" data-id="${esc(a.id)}">Delete asset</button></div></details>
       </div>
     </div>
-    <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/asset/${a.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>
+    <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/asset/${esc(a.id)}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>
     ${body}`;
   }
   function wfButtons(a) {
-    const b = (label, op, cls) => `<button class="btn ${cls || ''}" data-act="wf" data-id="${a.id}" data-op="${op}">${label}</button>`;
+    const b = (label, op, cls) => `<button class="btn ${cls || ''}" data-act="wf" data-id="${esc(a.id)}" data-op="${op}">${label}</button>`;
     switch (a.status) {
       case 'Candidate': return b('Submit for review', 'submit', 'primary');
       case 'Under Review': return '';
@@ -917,28 +918,28 @@
     const kidsTitle = a.type === 'Database' ? 'Tables' : isBiz(a) ? 'Narrower terms' : 'Columns';
     const kidsHtml = !kids.length ? '' : isBiz(a)
       ? `<section class="card"><div class="card-h"><h2>${kidsTitle}</h2><span class="cnt">${kids.length}</span></div>${kids.map((k) => `<div class="row">${alink(k)}<span class="grow"></span>${pill(k.status)}</div>`).join('')}</section>`
-      : `<section class="card"><div class="card-h"><h2>${kidsTitle}</h2><span class="cnt">${kids.length}</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>${a.type === 'Database' ? 'Rows' : 'Data type'}</th><th>Classification</th><th class="r">Quality</th></tr></thead><tbody>${kids.map((k) => `<tr data-href="#/asset/${k.id}"><td>${alink(k)}</td><td class="muted">${esc(k.attrs['Data type'] || k.attrs['Row count'] || '—')}</td><td><div class="chips">${k.classifications.map(chip).join('') || '<span class="faint">—</span>'}</div></td><td class="r">${scoreChip(score(k.id))}</td></tr>`).join('')}</tbody></table></div></section>`;
+      : `<section class="card"><div class="card-h"><h2>${kidsTitle}</h2><span class="cnt">${kids.length}</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>${a.type === 'Database' ? 'Rows' : 'Data type'}</th><th>Classification</th><th class="r">Quality</th></tr></thead><tbody>${kids.map((k) => `<tr data-href="#/asset/${esc(k.id)}"><td>${alink(k)}</td><td class="muted">${esc(k.attrs['Data type'] || k.attrs['Row count'] || '—')}</td><td><div class="chips">${k.classifications.map(chip).join('') || '<span class="faint">—</span>'}</div></td><td class="r">${scoreChip(score(k.id))}</td></tr>`).join('')}</tbody></table></div></section>`;
     return `<div class="split"><div class="stack">
-      <section class="card"><div class="card-h"><h4 style="margin:0">${isBiz(a) ? 'Definition' : 'Description'}</h4><span><button class="btn sm ghost" data-act="suggest" data-id="${a.id}">Suggest change</button><button class="btn sm ghost" data-act="edit-asset" data-id="${a.id}">Edit</button></span></div>
+      <section class="card"><div class="card-h"><h4 style="margin:0">${isBiz(a) ? 'Definition' : 'Description'}</h4><span><button class="btn sm ghost" data-act="suggest" data-id="${esc(a.id)}">Suggest change</button><button class="btn sm ghost" data-act="edit-asset" data-id="${esc(a.id)}">Edit</button></span></div>
         ${db.tasks.some((t) => t.type === 'Suggestion' && t.status === 'Open' && t.assetId === a.id) ? '<div class="faint small" style="margin:-6px 0 8px">A suggested change is waiting for review in Tasks.</div>' : ''}<p class="desc">${esc(a.description) || '<span class="faint">No description yet.</span>'}</p></section>
       <section class="card"><div class="card-h"><h2>${attrDefs(a.type).length ? esc(a.type) + ' details' : 'Attributes'}</h2>${missingRequired(a).length ? `<span class="pill bad">${missingRequired(a).length} required missing</span>` : ''}</div>
         ${attrsHtml(a)}</section>
       ${kidsHtml}
       ${ctx.filter(Boolean).length ? `<section class="card"><div class="card-h"><h2>${isBiz(a) ? 'Implemented by' : 'Business context'}</h2></div>${ctx.filter(Boolean).map((x) => `<div class="row">${alink(x)}<span class="grow"></span>${pill(x.status)}</div>`).join('')}</section>` : ''}
       ${related.length ? `<section class="card"><div class="card-h"><h2>Related terms</h2></div>${related.map((x) => `<div class="row">${alink(x)}<span class="grow"></span>${pill(x.status)}</div>`).join('')}</section>` : ''}
-      ${a.type === 'Policy' ? `<section class="card"><div class="card-h"><h2>Governs</h2><button class="btn sm" data-act="add-rel" data-id="${a.id}" data-kind="governs|out">+ Add</button></div>${governed.length ? governed.map((x) => `<div class="row">${alink(x)}<span class="grow"></span><div class="chips">${x.classifications.map(chip).join('')}</div></div>`).join('') : empty('This policy does not govern any assets yet.')}</section>` : ''}
+      ${a.type === 'Policy' ? `<section class="card"><div class="card-h"><h2>Governs</h2><button class="btn sm" data-act="add-rel" data-id="${esc(a.id)}" data-kind="governs|out">+ Add</button></div>${governed.length ? governed.map((x) => `<div class="row">${alink(x)}<span class="grow"></span><div class="chips">${x.classifications.map(chip).join('')}</div></div>`).join('') : empty('This policy does not govern any assets yet.')}</section>` : ''}
     </div>
     <aside class="card">
       <div class="side-sec"><h4>Responsibilities</h4><div class="row"><span class="faint small" style="width:64px">Owner</span>${person(a.owner, true)}</div><div class="row"><span class="faint small" style="width:64px">Steward</span>${person(a.steward, true)}</div>
         ${a.ownerTeam ? `<div class="row"><span class="faint small" style="width:64px">Team</span>${teamLink(a.ownerTeam)}</div>` : ''}
         ${isBiz(a) ? `<div class="row"><span class="faint small" style="width:64px">Reviewers</span><span style="display:inline-flex;gap:3px;flex-wrap:wrap">${(a.reviewers || []).map((u) => avatar(u, true)).join('') || '<span class="faint small">None</span>'}</span></div>` : ''}</div>
-      <div class="side-sec"><h4>Criticality</h4><select class="inp sm" data-act-change="set-tier" data-id="${a.id}">${tierOpts(a.tier || '')}</select></div>
+      <div class="side-sec"><h4>Criticality</h4><select class="inp sm" data-act-change="set-tier" data-id="${esc(a.id)}">${tierOpts(a.tier || '')}</select></div>
       <div class="side-sec"><h4>Certification</h4>${a.certified ? `<div class="cert-box">${ic('cert')}<div><b>Certified</b><div class="faint small">by ${esc(uname(a.certified.by))} · ${fmtDate(a.certified.at)}</div></div></div>` : `<span class="faint small">${a.status === 'Accepted' ? 'Not certified.' : 'Only accepted assets can be certified.'}</span>`}
-        ${a.status === 'Accepted' ? `<div style="margin-top:8px">${!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '<span class="faint small">Certification requested.</span>' : `<button class="btn sm" data-act="request-cert" data-id="${a.id}">Request certification</button>`) : `<button class="btn sm" data-act="certify" data-id="${a.id}">${a.certified ? 'Revoke' : 'Certify'}</button>`}</div>` : ''}</div>
+        ${a.status === 'Accepted' ? `<div style="margin-top:8px">${!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '<span class="faint small">Certification requested.</span>' : `<button class="btn sm" data-act="request-cert" data-id="${esc(a.id)}">Request certification</button>`) : `<button class="btn sm" data-act="certify" data-id="${esc(a.id)}">${a.certified ? 'Revoke' : 'Certify'}</button>`}</div>` : ''}</div>
       ${workflowHistoryHtml(a)}
       <div class="side-sec"><h4>Classification</h4><div class="chips">${a.classifications.map(chip).join('') || '<span class="faint small">Not classified</span>'}</div></div>
       ${a.type !== 'Policy' ? `<div class="side-sec"><h4>Governing policies</h4>${pols.length || inherited.length ? pols.map((x) => `<div class="row">${alink(x)}</div>`).join('') + inherited.map((x) => `<div class="row">${alink(x)}<span class="faint small">inherited</span></div>`).join('') : '<span class="faint small">None</span>'}</div>` : ''}
-      <div class="side-sec"><h4>Data products</h4>${prods.length ? prods.map((x) => `<div class="row"><a class="alink" href="#/product/${x.id}">${ic('product')}${esc(x.name)}</a><span class="grow"></span>${pill(x.stage, PRODUCT_CLS[x.stage])}</div>`).join('') : '<span class="faint small">Not part of a data product.</span>'}</div>
+      <div class="side-sec"><h4>Data products</h4>${prods.length ? prods.map((x) => `<div class="row"><a class="alink" href="#/product/${esc(x.id)}">${ic('product')}${esc(x.name)}</a><span class="grow"></span>${pill(x.stage, PRODUCT_CLS[x.stage])}</div>`).join('') : '<span class="faint small">Not part of a data product.</span>'}</div>
       <div class="side-sec"><h4>Data quality</h4>${sc == null ? '<span class="faint small">No rules monitor this asset.</span>' : `<div style="display:flex;align-items:baseline;gap:8px"><span class="score ${scoreCls(sc)}" style="font-size:24px">${sc.toFixed(1)}%</span><span class="faint small">${rs.filter(rulePass).length}/${rs.length} rules passing</span></div>`}</div>
       <div class="side-sec"><h4>Details</h4><dl class="kv" style="grid-template-columns:80px 1fr;font-size:13px"><dt>Version</dt><dd>${vfmt(a.version)}</dd><dt>Created</dt><dd>${fmtDate(a.createdAt)}</dd><dt>Updated</dt><dd>${fmtDate(a.updatedAt)}</dd><dt>ID</dt><dd class="faint">${esc(a.id)}</dd></dl></div>
     </aside></div>`;
@@ -950,8 +951,8 @@
       if (o.length) groups.push([m.fwd, o.map((r) => [r, A(r.target)])]);
       if (i.length) groups.push([m.rev, i.map((r) => [r, A(r.source)])]);
     });
-    return `<section class="card"><div class="card-h"><h2>Relations</h2><button class="btn sm primary" data-act="add-rel" data-id="${a.id}">+ Add relation</button></div>
-      ${groups.length ? groups.map(([label, rows]) => `<div class="relgroup"><h4>${esc(a.name)} ${esc(label)}</h4>${rows.map(([r, x]) => `<div class="row">${alink(x)}<span class="grow"></span>${x ? pill(x.status) : ''}<button class="xbtn" title="Remove relation" data-act="del-rel" data-id="${r.id}">×</button></div>`).join('')}</div>`).join('') : empty('No relations yet. Link this asset to terms, policies, or upstream/downstream data.')}</section>`;
+    return `<section class="card"><div class="card-h"><h2>Relations</h2><button class="btn sm primary" data-act="add-rel" data-id="${esc(a.id)}">+ Add relation</button></div>
+      ${groups.length ? groups.map(([label, rows]) => `<div class="relgroup"><h4>${esc(a.name)} ${esc(label)}</h4>${rows.map(([r, x]) => `<div class="row">${alink(x)}<span class="grow"></span>${x ? pill(x.status) : ''}<button class="xbtn" title="Remove relation" data-act="del-rel" data-id="${esc(r.id)}">×</button></div>`).join('')}</div>`).join('') : empty('No relations yet. Link this asset to terms, policies, or upstream/downstream data.')}</section>`;
   }
 
   /* lineage */
@@ -995,7 +996,7 @@
       const a = A(id), p = pos.get(id), m = TYPE_META[a.type], sc = score(id);
       const sub = [a.type, a.tier ? 'T' + a.tier : '', a.classifications.includes('PII') ? 'PII' : ''].filter(Boolean).join(' · ');
       return `<g class="ln-node${id === focusId ? ' focus' : ''}" data-act="lin-go" data-id="${id}" transform="translate(${p.x},${p.y})"><title>${esc(a.name)} (${esc(a.type)})${sc != null ? ' — quality ' + sc.toFixed(1) + '%' : ''}</title>
-        <rect class="box" width="${NW}" height="${NH}" rx="8"/><rect width="5" height="${NH}" rx="2" fill="${m.color}"/>
+        <rect class="box" width="${NW}" height="${NH}" rx="8"/><rect width="5" height="${NH}" rx="2" fill="${esc(m.color)}"/>
         <text class="ty" x="16" y="20">${esc(sub)}</text><text x="16" y="40" font-weight="600">${esc(trunc(a.name, 26))}</text>
         ${a.certified ? `<circle cx="${NW - 14}" cy="15" r="5" fill="var(--accent)"><title>Certified</title></circle>` : ''}
         ${sc != null ? `<circle cx="${NW - 14}" cy="${NH - 14}" r="4" fill="var(--${scoreCls(sc)})"><title>Quality ${sc.toFixed(1)}%</title></circle>` : ''}</g>`;
@@ -1015,7 +1016,7 @@
     if (!imp.length) return `<section class="card"><div class="card-h"><h2>Impact analysis</h2></div>${empty('Nothing downstream depends on this asset.')}</section>`;
     const crit = imp.filter((x) => x.tier === 1), certs = imp.filter((x) => x.certified), reports = imp.filter((x) => x.type === 'Report');
     const owners = [...new Set(imp.flatMap((x) => [x.owner, x.steward]).filter(Boolean))];
-    return `<section class="card"><div class="card-h"><h2>Impact analysis</h2><button class="btn sm" data-act="announce" data-id="${a.id}" data-kind="Change">${ic('megaphone')} Announce a change</button></div>
+    return `<section class="card"><div class="card-h"><h2>Impact analysis</h2><button class="btn sm" data-act="announce" data-id="${esc(a.id)}" data-kind="Change">${ic('megaphone')} Announce a change</button></div>
       <p style="margin-top:0">A change to <b>${esc(a.name)}</b> reaches <b>${imp.length}</b> downstream asset${imp.length === 1 ? '' : 's'}: <b>${crit.length}</b> critical, <b>${certs.length}</b> certified and <b>${reports.length}</b> report${reports.length === 1 ? '' : 's'}.</p>
       <div class="grid-2" style="margin-top:0"><div>${imp.sort((x, y) => (x.tier || 9) - (y.tier || 9)).map((x) => `<div class="row">${alink(x)}<span class="grow"></span>${tierBadge(x.tier)}</div>`).join('')}</div>
       <div><h4>People to notify</h4>${owners.map((u) => `<div class="row">${person(u, true)}<span class="faint small">${esc((U(u) || {}).role || '')}</span></div>`).join('')}</div></div></section>`;
@@ -1024,7 +1025,7 @@
     const up = q.has('up') ? +q.get('up') : 3, down = q.has('down') ? +q.get('down') : 3;
     if (a.type === 'Table' && q.get('view') === 'columns') return columnLineageCard(a, up, down, '#/asset/' + a.id + '/lineage') + `<div style="margin-top:16px">${impactPanel(a)}</div>`;
     const g = lineageSVG(a.id, up, down);
-    return `<section class="card"><div class="card-h"><h2>Data lineage</h2><div class="actions">${a.type === 'Table' ? linViewSeg('#/asset/' + a.id + '/lineage', 'tables', q) : ''}${depthControls('#/asset/' + a.id + '/lineage', up, down)}<a class="btn sm" href="#/lineage/${a.id}">Full view</a><button class="btn sm" data-act="add-rel" data-id="${a.id}" data-kind="feeds|in">+ Upstream</button><button class="btn sm" data-act="add-rel" data-id="${a.id}" data-kind="feeds|out">+ Downstream</button></div></div>
+    return `<section class="card"><div class="card-h"><h2>Data lineage</h2><div class="actions">${a.type === 'Table' ? linViewSeg('#/asset/' + a.id + '/lineage', 'tables', q) : ''}${depthControls('#/asset/' + a.id + '/lineage', up, down)}<a class="btn sm" href="#/lineage/${esc(a.id)}">Full view</a><button class="btn sm" data-act="add-rel" data-id="${esc(a.id)}" data-kind="feeds|in">+ Upstream</button><button class="btn sm" data-act="add-rel" data-id="${esc(a.id)}" data-kind="feeds|out">+ Downstream</button></div></div>
       ${g.count > 1 ? `<div class="lin-wrap">${g.svg}</div><p class="faint small" style="margin:10px 0 0">${g.up} upstream · ${g.down} downstream shown. Dots show certification (top) and quality (bottom). Click a node to navigate.</p>` : empty('No lineage recorded for this asset at this depth.')}</section>
       <div style="margin-top:16px">${impactPanel(a)}</div>`;
   }
@@ -1056,12 +1057,12 @@
     const pr = tableProfile(a);
     return `<div class="stats">${stat('Rows', fmtNum(pr.rows), pr.live ? `Live count · scanned ${ago(pr.at)}` : (pr.growth >= 0 ? '+' : '') + fmtNum(pr.growth) + ' in 14 days')}${stat('Columns profiled', pr.cols.length, pr.cols.filter(sensitive).length + ' sensitive')}${stat('Last loaded', pr.freshness, esc(a.attrs.Refresh || ''))}${stat('Avg. nulls', pr.cols.length ? avg(pr.cols.map((c) => columnProfile(c).nullPct)).toFixed(2) + '%' : '—', 'Across profiled columns')}</div>
       <section class="card" style="margin-top:16px"><div class="card-h"><h2>${pr.live ? 'Row count at each scan' : 'Row count, last 14 days'}</h2>${pr.live ? `<span class="pill ok">Live · ${esc(a.attrs.Source || 'source')}</span>` : '<span class="pill grey">Simulated</span>'}</div>${pr.history.length > 1 ? spark(pr.history, null, 640, 90) : `<p class="faint small" style="margin:0">${fmtNum(pr.rows)} rows at the latest scan. A trend appears after the next scan.</p>`}</section>
-      <section class="card"><div class="card-h"><h2>Column profile</h2></div>${pr.cols.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Column</th><th>Type</th><th class="r">Null %</th><th class="r">Distinct %</th><th>Min</th><th>Max</th></tr></thead><tbody>${pr.cols.map((c) => { const x = columnProfile(c); return `<tr data-href="#/asset/${c.id}/profile"><td>${alink(c)}</td><td class="muted">${esc(c.attrs['Data type'] || '')}</td><td class="r">${x.nullPct}%</td><td class="r">${x.distinctPct}%</td><td class="muted">${esc(x.min)}</td><td class="muted">${esc(x.max)}</td></tr>`; }).join('')}</tbody></table></div>` : empty('No columns are cataloged for this table yet.')}</section>`;
+      <section class="card"><div class="card-h"><h2>Column profile</h2></div>${pr.cols.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Column</th><th>Type</th><th class="r">Null %</th><th class="r">Distinct %</th><th>Min</th><th>Max</th></tr></thead><tbody>${pr.cols.map((c) => { const x = columnProfile(c); return `<tr data-href="#/asset/${esc(c.id)}/profile"><td>${alink(c)}</td><td class="muted">${esc(c.attrs['Data type'] || '')}</td><td class="r">${x.nullPct}%</td><td class="r">${x.distinctPct}%</td><td class="muted">${esc(x.min)}</td><td class="muted">${esc(x.max)}</td></tr>`; }).join('')}</tbody></table></div>` : empty('No columns are cataloged for this table yet.')}</section>`;
   }
 
   function tabContract(a) {
     const c = a.contract;
-    if (!c) return `<section class="card" style="text-align:center;padding:36px 18px">${ic('contract')}<h2 style="margin:8px 0 4px">No data contract yet</h2><p class="muted" style="max-width:520px;margin:0 auto 14px">A contract states what consumers can rely on: which columns must exist, how fresh the data is, the minimum quality score, and how it may be used. Cairn checks it continuously.</p><button class="btn primary" data-act="edit-contract" data-id="${a.id}">Create data contract</button></section>`;
+    if (!c) return `<section class="card" style="text-align:center;padding:36px 18px">${ic('contract')}<h2 style="margin:8px 0 4px">No data contract yet</h2><p class="muted" style="max-width:520px;margin:0 auto 14px">A contract states what consumers can rely on: which columns must exist, how fresh the data is, the minimum quality score, and how it may be used. Cairn checks it continuously.</p><button class="btn primary" data-act="edit-contract" data-id="${esc(a.id)}">Create data contract</button></section>`;
     const ev = contractEval(a);
     const consumers = impactOf(a.id);
     return `<div class="split"><div class="stack">
@@ -1070,10 +1071,10 @@
       <section class="card"><div class="card-h"><h2>Guaranteed columns</h2><span class="cnt">${c.requiredColumns.length}</span></div>${c.requiredColumns.map((id) => { const x = A(id); return `<div class="row">${x ? alink(x) : `<span class="faint">${esc(id)} (deleted)</span>`}<span class="grow"></span><span class="muted small">${x ? esc(x.attrs['Data type'] || '') : ''}</span></div>`; }).join('') || empty('No columns are guaranteed.')}</section>
       <section class="card"><div class="card-h"><h2>Consumers covered</h2><span class="cnt">${consumers.length}</span></div>${consumers.map((x) => `<div class="row">${alink(x)}<span class="grow"></span>${person(x.owner, true)}</div>`).join('') || empty('No downstream consumers recorded.')}</section>
     </div><aside class="card">
-      <div class="side-sec"><h4>Service levels</h4><dl class="kv" style="grid-template-columns:110px 1fr;font-size:13px"><dt>Freshness</dt><dd>within ${c.freshnessHours}h</dd><dt>Min. quality</dt><dd>${c.minQuality}%</dd><dt>In effect since</dt><dd>${fmtDate(c.since + 'T12:00:00')}</dd></dl></div>
+      <div class="side-sec"><h4>Service levels</h4><dl class="kv" style="grid-template-columns:110px 1fr;font-size:13px"><dt>Freshness</dt><dd>within ${esc(c.freshnessHours)}h</dd><dt>Min. quality</dt><dd>${esc(c.minQuality)}%</dd><dt>In effect since</dt><dd>${fmtDate(c.since + 'T12:00:00')}</dd></dl></div>
       <div class="side-sec"><h4>Terms of use</h4><p style="margin:0">${esc(c.terms || '—')}</p></div>
       <div class="side-sec"><h4>Contract owner</h4>${person(c.owner, true)}</div>
-      <div class="side-sec"><button class="btn sm" data-act="edit-contract" data-id="${a.id}">Edit contract</button> <button class="btn sm ghost danger" data-act="del-contract" data-id="${a.id}">Remove</button></div>
+      <div class="side-sec"><button class="btn sm" data-act="edit-contract" data-id="${esc(a.id)}">Edit contract</button> <button class="btn sm ghost danger" data-act="del-contract" data-id="${esc(a.id)}">Remove</button></div>
     </aside></div>`;
   }
   function rulesTable(rs, showAsset) {
@@ -1081,17 +1082,17 @@
     return `<div class="table-wrap"><table class="tbl"><thead><tr><th>Rule</th>${showAsset ? '<th>Asset</th>' : ''}<th>Dimension</th><th class="r">Threshold</th><th class="r">Latest</th><th>Last 14 runs</th><th>Status</th><th></th></tr></thead><tbody>${rs.map((r) => {
       const v = lastRes(r), lr = r.results[r.results.length - 1];
       const how = r.check ? `<span class="pill ok live" title="${esc(CHECK_KINDS[r.check.kind] || r.check.kind)}${r.lastSql ? '\n' + esc(r.lastSql) : ''}">Live</span>` : '<span class="pill grey" title="Results are entered or simulated, not computed from a source">Manual</span>';
-      return `<tr><td style="font-weight:500">${esc(r.name)} ${how}${r.lastError ? `<div class="small" style="color:var(--bad);font-weight:400">${esc(r.lastError.message)}</div>` : lr && lr.detail ? `<div class="faint small" style="font-weight:400">${esc(lr.detail)}${lr.samples && lr.samples.length ? ` · e.g. ${lr.samples.slice(0, 3).map((x) => `<code>${esc(x)}</code>`).join(' ')}` : lr.samplesWithheld ? ' · examples withheld (sensitive)' : ''}</div>` : ''}</td>${showAsset ? `<td>${alink(A(r.assetId))}</td>` : ''}<td class="muted">${esc(r.dimension)}</td><td class="r muted">${r.threshold}%</td><td class="r">${scoreChip(v)}</td><td>${r.results.length > 1 ? spark(r.results.slice(-14).map((x) => x.pass), r.threshold) : `<span class="faint small">${r.results.length ? '1 run so far' : '—'}</span>`}</td><td>${v == null ? pill('Not run', 'grey') : rulePass(r) ? '<span class="pill ok">Passing</span>' : '<span class="pill bad">Failing</span>'}${lr && lr.at ? `<div class="faint small">${ago(lr.at)}</div>` : ''}</td><td><button class="xbtn" title="Delete rule" data-act="del-rule" data-id="${r.id}">×</button></td></tr>`;
+      return `<tr><td style="font-weight:500">${esc(r.name)} ${how}${r.lastError ? `<div class="small" style="color:var(--bad);font-weight:400">${esc(r.lastError.message)}</div>` : lr && lr.detail ? `<div class="faint small" style="font-weight:400">${esc(lr.detail)}${lr.samples && lr.samples.length ? ` · e.g. ${lr.samples.slice(0, 3).map((x) => `<code>${esc(x)}</code>`).join(' ')}` : lr.samplesWithheld ? ' · examples withheld (sensitive)' : ''}</div>` : ''}</td>${showAsset ? `<td>${alink(A(r.assetId))}</td>` : ''}<td class="muted">${esc(r.dimension)}</td><td class="r muted">${esc(r.threshold)}%</td><td class="r">${scoreChip(v)}</td><td>${r.results.length > 1 ? spark(r.results.slice(-14).map((x) => x.pass), r.threshold) : `<span class="faint small">${r.results.length ? '1 run so far' : '—'}</span>`}</td><td>${v == null ? pill('Not run', 'grey') : rulePass(r) ? '<span class="pill ok">Passing</span>' : '<span class="pill bad">Failing</span>'}${lr && lr.at ? `<div class="faint small">${ago(lr.at)}</div>` : ''}</td><td><button class="xbtn" title="Delete rule" data-act="del-rule" data-id="${esc(r.id)}">×</button></td></tr>`;
     }).join('')}</tbody></table></div>`;
   }
   function tabQuality(a) {
     const rs = rulesFor(a.id);
     const canAdd = !isBiz(a) && a.type !== 'Policy';
     const incs = db.tasks.filter((t) => t.type === 'Issue' && t.assetId === a.id);
-    return `<section class="card"><div class="card-h"><h2>Data quality rules</h2>${canAdd ? `<button class="btn sm primary" data-act="add-rule" data-id="${a.id}">+ Add rule</button>` : ''}</div>
+    return `<section class="card"><div class="card-h"><h2>Data quality rules</h2>${canAdd ? `<button class="btn sm primary" data-act="add-rule" data-id="${esc(a.id)}">+ Add rule</button>` : ''}</div>
       ${isBiz(a) ? '<p class="faint small" style="margin-top:-6px">Rules shown here run on the technical assets that implement this term.</p>' : ''}
       ${rulesTable(rs, rs.some((r) => r.assetId !== a.id))}</section>
-      <section class="card"><div class="card-h"><h2>Incidents</h2><button class="btn sm" data-act="report-issue" data-id="${a.id}">+ Report incident</button></div>${incs.length ? incs.map(taskFull).join('') : empty('No incidents on this asset.')}</section>`;
+      <section class="card"><div class="card-h"><h2>Incidents</h2><button class="btn sm" data-act="report-issue" data-id="${esc(a.id)}">+ Report incident</button></div>${incs.length ? incs.map(taskFull).join('') : empty('No incidents on this asset.')}</section>`;
   }
   const FIELD_LABEL = { name: 'Name', type: 'Type', domainId: 'Domain', description: 'Description', owner: 'Owner', steward: 'Steward', ownerTeam: 'Owning team', classifications: 'Classification', attrs: 'Attributes', tier: 'Criticality', reviewers: 'Reviewers', status: 'Status', certified: 'Certification', contract: 'Data contract' };
   function fmtField(k, v) {
@@ -1116,7 +1117,7 @@
       ...a.comments.map((c) => ({ kind: 'c', at: c.at, user: c.user, text: c.text })),
       ...db.activity.filter((e) => e.assetId === a.id).map((e) => ({ kind: 'e', at: e.at, user: e.user, text: e.verb + (e.detail ? ' — ' + e.detail : '') })),
     ].sort((x, y) => y.at.localeCompare(x.at));
-    return `<section class="card"><form data-form="comment" data-id="${a.id}" style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px">${avatar(db.currentUser)}<textarea class="inp" name="text" rows="2" placeholder="Add a comment, question or decision…" required></textarea><button class="btn primary">Post</button></form>
+    return `<section class="card"><form data-form="comment" data-id="${esc(a.id)}" style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px">${avatar(db.currentUser)}<textarea class="inp" name="text" rows="2" placeholder="Add a comment, question or decision…" required></textarea><button class="btn primary">Post</button></form>
       ${items.length ? items.map((it) => it.kind === 'c'
         ? `<div class="comment">${avatar(it.user)}<div class="body"><b>${esc(uname(it.user))}</b><span class="when">${ago(it.at)}</span><p>${esc(it.text)}</p></div></div>`
         : `<div class="comment"><span class="dot"></span><div class="body event"><b>${esc(uname(it.user))}</b> ${esc(it.text)} <span class="when">${ago(it.at)}</span></div></div>`).join('') : empty('No activity yet.')}</section>`;
@@ -1137,7 +1138,7 @@
     const syn = t.attrs.Synonyms;
     const kids = depth < 4 && !gl.q ? childrenOf(t.id).filter(isBiz).sort(byName) : [];
     const p = parentOf(t.id);
-    return `<article class="term" style="margin-left:${depth * 22}px">${depth ? '<span class="branch"></span>' : ''}<div class="term-h">${typeBadge(t.type)}<a href="#/asset/${t.id}">${esc(t.name)}</a>${pill(t.status)}${certBadge(t)}${t.classifications.map(chip).join('')}<span class="grow"></span><span style="display:inline-flex;gap:2px" title="Reviewers">${(t.reviewers || []).map((u) => avatar(u, true)).join('')}</span></div><p>${esc(t.description)}</p>
+    return `<article class="term" style="margin-left:${depth * 22}px">${depth ? '<span class="branch"></span>' : ''}<div class="term-h">${typeBadge(t.type)}<a href="#/asset/${esc(t.id)}">${esc(t.name)}</a>${pill(t.status)}${certBadge(t)}${t.classifications.map(chip).join('')}<span class="grow"></span><span style="display:inline-flex;gap:2px" title="Reviewers">${(t.reviewers || []).map((u) => avatar(u, true)).join('')}</span></div><p>${esc(t.description)}</p>
       <div class="faint small">${esc((D(t.domainId) || {}).name || '')}${gl.q && p && isBiz(p) ? ' · under ' + esc(p.name) : ''} · Steward: ${esc(uname(t.steward))}${syn ? ' · Synonyms: ' + esc(syn) : ''}${t.attrs.Formula ? ' · Formula: <code>' + esc(t.attrs.Formula) + '</code>' : ''}</div></article>${kids.map((k) => termCard(k, depth + 1)).join('')}`;
   }
   function renderGloss() {
@@ -1162,7 +1163,7 @@
     return `<div class="page-head"><div><h1>Domains & Data Products</h1><p class="sub">Communities and domains organize accountability; data products package trusted assets for consumers.</p></div>
       <div class="actions"><button class="btn" data-act="add-community">+ Community</button><button class="btn" data-act="add-domain">+ Domain</button><button class="btn primary" data-act="edit-product">${ic('plus')} Data product</button></div></div>
       <h3 class="sec-title">Data products</h3>
-      <div class="grid-3" style="margin-top:0">${db.products.map((p) => { const s = productStats(p); return `<a class="card pcard" href="#/product/${p.id}"><div class="card-h" style="margin-bottom:6px"><h2>${ic('product')} ${esc(p.name)}</h2>${pill(p.stage, PRODUCT_CLS[p.stage])}</div><p class="muted small" style="margin:0 0 10px">${esc(p.description)}</p><div class="pstats"><span><b>${s.as.length}</b> assets</span><span><b>${pct(s.cert)}</b> certified</span><span>quality ${scoreChip(s.q)}</span></div><div class="faint small" style="margin-top:8px">${person(p.owner, true)}</div></a>`; }).join('') || `<div class="card">${empty('No data products yet.')}</div>`}</div>
+      <div class="grid-3" style="margin-top:0">${db.products.map((p) => { const s = productStats(p); return `<a class="card pcard" href="#/product/${esc(p.id)}"><div class="card-h" style="margin-bottom:6px"><h2>${ic('product')} ${esc(p.name)}</h2>${pill(p.stage, PRODUCT_CLS[p.stage])}</div><p class="muted small" style="margin:0 0 10px">${esc(p.description)}</p><div class="pstats"><span><b>${s.as.length}</b> assets</span><span><b>${pct(s.cert)}</b> certified</span><span>quality ${scoreChip(s.q)}</span></div><div class="faint small" style="margin-top:8px">${person(p.owner, true)}</div></a>`; }).join('') || `<div class="card">${empty('No data products yet.')}</div>`}</div>
       <h3 class="sec-title">Communities & domains</h3>
       ${db.communities.map((c) => {
         const ds = db.domains.filter((d) => d.communityId === c.id);
@@ -1171,7 +1172,7 @@
             const as = db.assets.filter((a) => a.domainId === d.id);
             const scs = as.map((a) => score(a.id)).filter((v) => v != null);
             const stewards = [...new Set(as.map((a) => a.steward).filter(Boolean))];
-            return `<tr data-href="#/catalog?domain=${d.id}"><td style="font-weight:600"><a href="#/catalog?domain=${d.id}" style="color:var(--text)">${esc(d.name)}</a></td><td class="muted">${esc(d.type)}</td><td class="r">${as.length}</td><td class="r">${as.length ? pct(as.filter((a) => a.status === 'Accepted').length / as.length) : '—'}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td><td><span style="display:inline-flex;gap:2px">${stewards.map((s) => avatar(s, true)).join('')}</span></td></tr>`;
+            return `<tr data-href="#/catalog?domain=${esc(d.id)}"><td style="font-weight:600"><a href="#/catalog?domain=${esc(d.id)}" style="color:var(--text)">${esc(d.name)}</a></td><td class="muted">${esc(d.type)}</td><td class="r">${as.length}</td><td class="r">${as.length ? pct(as.filter((a) => a.status === 'Accepted').length / as.length) : '—'}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td><td><span style="display:inline-flex;gap:2px">${stewards.map((s) => avatar(s, true)).join('')}</span></td></tr>`;
           }).join('')}</tbody></table></div>` : empty('No domains in this community yet.')}</section>`;
       }).join('')}`;
   }
@@ -1182,9 +1183,9 @@
     const fails = s.as.flatMap((a) => db.rules.filter((r) => r.assetId === a.id && r.results.length && !rulePass(r)));
     return `<div class="crumbs"><a href="#/domains">Domains & Products</a> / ${esc(c ? c.name : '')}</div>
       <div class="ahead"><span class="tb lg" style="--t:var(--accent)">DP</span><div class="t"><h1>${esc(p.name)} ${pill(p.stage, PRODUCT_CLS[p.stage])}</h1><div class="meta">Data product · ${esc(c ? c.name : '')} · owned by ${esc(uname(p.owner))}</div></div>
-      <div class="actions"><button class="btn" data-act="edit-product" data-id="${p.id}">Edit</button><button class="btn primary" data-act="product-add" data-id="${p.id}">+ Add asset</button><button class="btn ghost danger" data-act="delete-product" data-id="${p.id}">Delete</button></div></div>
+      <div class="actions"><button class="btn" data-act="edit-product" data-id="${esc(p.id)}">Edit</button><button class="btn primary" data-act="product-add" data-id="${esc(p.id)}">+ Add asset</button><button class="btn ghost danger" data-act="delete-product" data-id="${esc(p.id)}">Delete</button></div></div>
       <div class="stats">${stat('Assets', s.as.length, `${s.as.filter((a) => a.type === 'Report').length} reports · ${s.as.filter(isBiz).length} terms`)}${stat('Certified', pct(s.cert), 'Share of member assets')}${stat('Quality', s.q == null ? '—' : s.q.toFixed(1) + '%', fails.length ? fails.length + ' failing rule(s)' : 'All rules passing', scoreCls(s.q))}${stat('Sensitive assets', sens.length, sens.filter((a) => !governingPolicies(a).length).length + ' without a policy', sens.some((a) => !governingPolicies(a).length) ? 'bad' : '')}</div>
-      <div class="split" style="margin-top:16px"><section class="card flush"><div class="card-h pad"><h2>Member assets</h2></div>${s.as.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Asset</th><th>Tier</th><th>Status</th><th class="r">Quality</th><th></th></tr></thead><tbody>${s.as.sort(byName).map((a) => `<tr data-href="#/asset/${a.id}"><td>${alink(a)}</td><td>${tierBadge(a.tier) || '—'}</td><td>${pill(a.status)}</td><td class="r">${scoreChip(score(a.id))}</td><td class="r"><button class="xbtn" data-act="product-remove" data-id="${p.id}" data-asset="${a.id}" title="Remove from product">×</button></td></tr>`).join('')}</tbody></table></div>` : empty('No assets yet.')}</section>
+      <div class="split" style="margin-top:16px"><section class="card flush"><div class="card-h pad"><h2>Member assets</h2></div>${s.as.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Asset</th><th>Tier</th><th>Status</th><th class="r">Quality</th><th></th></tr></thead><tbody>${s.as.sort(byName).map((a) => `<tr data-href="#/asset/${esc(a.id)}"><td>${alink(a)}</td><td>${tierBadge(a.tier) || '—'}</td><td>${pill(a.status)}</td><td class="r">${scoreChip(score(a.id))}</td><td class="r"><button class="xbtn" data-act="product-remove" data-id="${esc(p.id)}" data-asset="${esc(a.id)}" title="Remove from product">×</button></td></tr>`).join('')}</tbody></table></div>` : empty('No assets yet.')}</section>
       <aside class="card"><div class="side-sec"><h4>Purpose</h4><p style="margin:0">${esc(p.description)}</p></div><div class="side-sec"><h4>Consumers</h4><p style="margin:0">${esc(p.consumers || '—')}</p></div><div class="side-sec"><h4>Owner</h4>${person(p.owner, true)}</div><div class="side-sec"><h4>Lifecycle</h4><div class="stages">${PRODUCT_STAGES.map((x) => `<span class="${x === p.stage ? 'on' : ''}">${x}</span>`).join('')}</div></div></aside></div>`;
   }
 
@@ -1213,9 +1214,9 @@
   function incidentCard(t) {
     const a = A(t.assetId);
     const age = Math.max(0, Math.floor((Date.now() - new Date(t.createdAt)) / 864e5));
-    return `<div class="icard sev-${(t.severity || 'Medium').toLowerCase()}"><div class="ititle">${esc(t.title)}${t.recoveredAt && t.status === 'Open' ? ' <span class="pill ok" title="The rule passed again on its latest run">Passing again</span>' : ''}</div><div class="faint small" style="margin:4px 0 8px">${a ? alink(a) : ''}</div>
-      <div class="irow"><select class="inp sm" data-act-change="inc-sev" data-id="${t.id}" title="Severity">${opts(SEVERITIES, t.severity)}</select><select class="inp sm" data-act-change="reassign" data-id="${t.id}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select></div>
-      <div class="irow" style="margin-top:6px"><span class="faint small">${age ? age + 'd open' : 'today'}</span><span class="grow"></span>${t.stage === 'Resolved' ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${t.id}">Reopen</button>` : `<select class="inp sm" data-act-change="inc-stage" data-id="${t.id}">${opts(INC_STAGES, t.stage)}</select>`}</div>
+    return `<div class="icard sev-${esc((t.severity || 'Medium').toLowerCase())}"><div class="ititle">${esc(t.title)}${t.recoveredAt && t.status === 'Open' ? ' <span class="pill ok" title="The rule passed again on its latest run">Passing again</span>' : ''}</div><div class="faint small" style="margin:4px 0 8px">${a ? alink(a) : ''}</div>
+      <div class="irow"><select class="inp sm" data-act-change="inc-sev" data-id="${esc(t.id)}" title="Severity">${opts(SEVERITIES, t.severity)}</select><select class="inp sm" data-act-change="reassign" data-id="${esc(t.id)}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select></div>
+      <div class="irow" style="margin-top:6px"><span class="faint small">${age ? age + 'd open' : 'today'}</span><span class="grow"></span>${t.stage === 'Resolved' ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${esc(t.id)}">Reopen</button>` : `<select class="inp sm" data-act-change="inc-stage" data-id="${esc(t.id)}">${opts(INC_STAGES, t.stage)}</select>`}</div>
       ${t.rootCause ? `<div class="small" style="margin-top:8px"><b>${esc(t.resolution || '')}</b> — ${esc(t.rootCause)}</div>` : ''}</div>`;
   }
   function incidentBoard() {
@@ -1242,14 +1243,14 @@
       <div class="actions"><button class="btn primary" data-act="new-asset" data-type="Policy">${ic('plus')} New policy</button></div></div>
       <section class="card detect-card"><div class="card-h"><h2>${ic('search')} Detected in the data</h2><span class="cnt">${found.length}</span>${found.length > 1 ? '<button class="btn sm primary" data-act="classify-all">Classify all</button>' : ''}</div>
         <p class="faint small" style="margin-top:-6px">Scans check a sample of each column’s values, in memory and never stored, for emails, phone numbers, card numbers, IBANs, national IDs and IP addresses.</p>
-        ${found.length ? found.map(([a, d]) => `<div class="row"><div class="grow" style="min-width:0">${alink(a)}<div class="faint small">${esc(d.type)} in ${d.share}% of sampled values</div></div><button class="btn sm" data-act="apply-cls" data-id="${a.id}" data-cls="${d.suggest}">Classify as ${d.suggest}</button></div>`).join('') : empty('Nothing unclassified looks like personal data. Scans keep checking.')}</section>
+        ${found.length ? found.map(([a, d]) => `<div class="row"><div class="grow" style="min-width:0">${alink(a)}<div class="faint small">${esc(d.type)} in ${esc(d.share)}% of sampled values</div></div><button class="btn sm" data-act="apply-cls" data-id="${esc(a.id)}" data-cls="${esc(d.suggest)}">Classify as ${d.suggest}</button></div>`).join('') : empty('Nothing unclassified looks like personal data. Scans keep checking.')}</section>
       <div class="grid-2">
         <section class="card"><div class="card-h"><h2>Classification suggestions</h2><span class="cnt">${suggestions.length}</span></div>
           <p class="faint small" style="margin-top:-6px">Assets that implement a sensitive business term but are not classified to match it.</p>
-          ${suggestions.length ? suggestions.map(([a, t, c]) => `<div class="row"><div class="grow">${alink(a)}<div class="faint small">represents <a href="#/asset/${t.id}">${esc(t.name)}</a> (${esc(c)})</div></div><button class="btn sm" data-act="apply-cls" data-id="${a.id}" data-cls="${esc(c)}">Classify as ${esc(c)}</button></div>`).join('') : empty('Classifications are consistent with the glossary.')}</section>
+          ${suggestions.length ? suggestions.map(([a, t, c]) => `<div class="row"><div class="grow">${alink(a)}<div class="faint small">represents <a href="#/asset/${esc(t.id)}">${esc(t.name)}</a> (${esc(c)})</div></div><button class="btn sm" data-act="apply-cls" data-id="${esc(a.id)}" data-cls="${esc(c)}">Classify as ${esc(c)}</button></div>`).join('') : empty('Classifications are consistent with the glossary.')}</section>
         <section class="card"><div class="card-h"><h2>Sensitive data without a policy</h2><span class="cnt">${ungoverned.length}</span></div>
           <p class="faint small" style="margin-top:-6px">PII or sensitive assets with no policy governing them directly, via their term, or via their parent.</p>
-          ${ungoverned.length ? ungoverned.map((a) => `<div class="row"><div class="grow">${alink(a)}</div><div class="chips">${a.classifications.map(chip).join('')}</div><button class="btn sm" data-act="add-rel" data-id="${a.id}" data-kind="governs|in">Link policy</button></div>`).join('') : empty('Every sensitive asset is covered by a policy.')}</section>
+          ${ungoverned.length ? ungoverned.map((a) => `<div class="row"><div class="grow">${alink(a)}</div><div class="chips">${a.classifications.map(chip).join('')}</div><button class="btn sm" data-act="add-rel" data-id="${esc(a.id)}" data-kind="governs|in">Link policy</button></div>`).join('') : empty('Every sensitive asset is covered by a policy.')}</section>
       </div>
       <div class="grid-2">
         <section class="card"><div class="card-h"><h2>Policies</h2><span class="cnt">${policies.length}</span></div>
@@ -1266,7 +1267,7 @@
       const [label, help] = KPI_METRICS[k.metric] || [k.metric, ''];
       const v = metricValue(k.metric), ok = v >= k.target;
       const series = snaps.map((s) => s.values[k.metric]).filter((x) => x != null);
-      return `<div class="stat kpi"><div class="card-h" style="margin:0"><div class="lbl">${esc(label)}</div><button class="btn sm ghost" data-act="edit-kpi" data-id="${k.id}" title="Change target">Target ${k.target}%</button></div>
+      return `<div class="stat kpi"><div class="card-h" style="margin:0"><div class="lbl">${esc(label)}</div><button class="btn sm ghost" data-act="edit-kpi" data-id="${esc(k.id)}" title="Change target">Target ${esc(k.target)}%</button></div>
         <div class="val ${ok ? 'ok' : 'warn'}">${v.toFixed(1)}%</div><div class="bar" style="margin:4px 0 8px"><i style="width:${Math.min(100, v)}%;background:var(--${ok ? 'ok' : 'warn'})"></i></div>
         <div class="card-h" style="margin:0"><span class="hint">${esc(help)}</span>${spark(series, k.target, 90, 26)}</div></div>`;
     };
@@ -1283,7 +1284,7 @@
         const as = db.assets.filter((a) => a.domainId === d.id); if (!as.length) return '';
         const r = (f) => pct(as.filter(f).length / as.length);
         const scs = as.map((a) => score(a.id)).filter((v) => v != null);
-        return `<tr data-href="#/catalog?domain=${d.id}"><td style="font-weight:600">${esc(d.name)}</td><td class="r">${as.length}</td><td class="r">${r((a) => (a.description || '').length >= 20)}</td><td class="r">${r((a) => a.owner)}</td><td class="r">${r((a) => a.tier)}</td><td class="r">${r((a) => a.certified)}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td></tr>`;
+        return `<tr data-href="#/catalog?domain=${esc(d.id)}"><td style="font-weight:600">${esc(d.name)}</td><td class="r">${as.length}</td><td class="r">${r((a) => (a.description || '').length >= 20)}</td><td class="r">${r((a) => a.owner)}</td><td class="r">${r((a) => a.tier)}</td><td class="r">${r((a) => a.certified)}</td><td class="r">${scoreChip(scs.length ? avg(scs) : null)}</td></tr>`;
       }).join('')}</tbody></table></div></section>
       <div class="grid-3">
         <section class="card"><div class="card-h"><h2>Criticality distribution</h2><a href="#/catalog?sort=tier">Catalog</a></div>${barRows(tierDist)}</section>
@@ -1306,16 +1307,16 @@
     const isInc = t.type === 'Issue', isSug = t.type === 'Suggestion';
     let acts = '';
     if (t.status === 'Open') {
-      if (isInc) acts = `<select class="inp sm" data-act-change="inc-stage" data-id="${t.id}" title="Stage">${opts(INC_STAGES, t.stage)}</select><select class="inp sm" data-act-change="reassign" data-id="${t.id}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select>`;
+      if (isInc) acts = `<select class="inp sm" data-act-change="inc-stage" data-id="${esc(t.id)}" title="Stage">${opts(INC_STAGES, t.stage)}</select><select class="inp sm" data-act-change="reassign" data-id="${esc(t.id)}" title="Assignee">${opts(db.users.map((u) => [u.id, u.name]), t.assignee)}</select>`;
       else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
-      else if (isSug) acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept change</button>`;
-      else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
+      else if (isSug) acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${esc(t.id)}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${esc(t.id)}">Accept change</button>`;
+      else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${esc(t.id)}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${esc(t.id)}">Approve</button>`;
     } else {
-      acts = `<span class="pill ${t.resolution === 'Rejected' || t.resolution === 'Declined' ? 'bad' : 'ok'}">${esc(t.resolution || 'Done')}</span>${isInc ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${t.id}">Reopen</button>` : ''}`;
+      acts = `<span class="pill ${t.resolution === 'Rejected' || t.resolution === 'Declined' ? 'bad' : 'ok'}">${esc(t.resolution || 'Done')}</span>${isInc ? `<button class="btn sm" data-act="task" data-op="reopen" data-id="${esc(t.id)}">Reopen</button>` : ''}`;
     }
-    return `<div class="task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow"><div class="ttl">${esc(t.title)} ${isInc && t.severity ? pill(t.severity, SEV_CLS[t.severity]) : ''}</div>${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}${t.rootCause ? `<div class="note"><b>Root cause:</b> ${esc(t.rootCause)}</div>` : ''}
+    return `<div class="task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${esc(TASK_LABEL[t.type] || t.type)}</span><div class="grow"><div class="ttl">${esc(t.title)} ${isInc && t.severity ? pill(t.severity, SEV_CLS[t.severity]) : ''}</div>${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}${accessPurpose(t)}${t.rootCause ? `<div class="note"><b>Root cause:</b> ${esc(t.rootCause)}</div>` : ''}
       ${isSug ? `<div class="diff sugg">${wordDiff(t.from, t.proposed)}</div>` : ''}
-      <div class="faint small" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${a ? alink(a) : ''}<span>Assignee: ${esc(uname(t.assignee))}</span>${dueLabel(t)}<span>Opened ${ago(t.createdAt)}${t.createdBy ? ' by ' + esc(uname(t.createdBy)) : ''}</span>${t.closedAt ? `<span>Closed ${ago(t.closedAt)}</span>` : ''}${t.type === 'Access' && a ? `<a href="#/asset/${a.id}/access">See the request</a>` : ''}</div></div>
+      <div class="faint small" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${a ? alink(a) : ''}<span>Assignee: ${esc(uname(t.assignee))}</span>${dueLabel(t)}<span>Opened ${ago(t.createdAt)}${t.createdBy ? ' by ' + esc(uname(t.createdBy)) : ''}</span>${t.closedAt ? `<span>Closed ${ago(t.closedAt)}</span>` : ''}${t.type === 'Access' && a ? `<a href="#/asset/${esc(a.id)}/access">See the request</a>` : ''}</div></div>
       <div class="actions">${acts}</div></div>`;
   }
 
@@ -1479,6 +1480,10 @@
     document.body.classList.add('server');
     try {
       let r = await api('GET', '/api/workspace');
+      if (r.empty && API.me.role !== 'admin') {  // loading the demo replaces the workspace, so only an admin can do it
+        showSetup('The workspace hasn’t been set up yet. Ask an admin to sign in first; it loads once, then everyone can use it.', 'Waiting for setup');
+        return;
+      }
       if (r.empty) {
         showSetup();
         db = migrate(window.CairnSeed());
@@ -1492,6 +1497,7 @@
       showSetup(`Couldn’t load the workspace: ${e.message}`);
       return;
     }
+    seedSnapshots();  // a steward or admin on a workspace that has no KPI history yet starts it (the server loads the demo without it)
     queueSync();
     startApp();
     setInterval(poll, 4000);
@@ -1507,12 +1513,16 @@
     window.addEventListener('hashchange', render);
     render();
   }
-  function showSetup(err) {
+  function showSetup(err, title) {
     let el = $('#setup');
     if (!el) { el = document.createElement('div'); el.id = 'setup'; document.body.appendChild(el); }
     el.className = 'login';
-    el.innerHTML = `<div class="login-card" style="text-align:center">${brandMark(40)}<h1 style="margin:10px 0 4px">${err ? 'Something went wrong' : 'Setting up your workspace'}</h1>
-      <p class="muted">${err ? esc(err) : 'Loading the demo catalog, scanning the demo databases, harvesting column lineage and running the first quality checks…'}</p>${err ? '<button class="btn primary" onclick="location.reload()">Try again</button>' : '<div class="spinner"></div>'}</div>`;
+    el.innerHTML = `<div class="login-card" style="text-align:center">${brandMark(40)}<h1 style="margin:10px 0 4px">${esc(title || (err ? 'Workspace unavailable' : 'Setting up your workspace'))}</h1>
+      <p class="muted">${err ? esc(err) : 'Loading the demo catalog, scanning the demo databases, harvesting column lineage and running the first quality checks…'}</p>${err ? '<div class="row" style="justify-content:center;gap:8px"><button class="btn primary" data-setup-retry>Try again</button><button class="btn" data-setup-signout>Sign out</button></div>' : '<div class="spinner"></div>'}</div>`;
+    const retry = el.querySelector('[data-setup-retry]');  // not an inline onclick: the page's content security policy blocks those
+    if (retry) retry.addEventListener('click', () => location.reload());
+    const out = el.querySelector('[data-setup-signout]');
+    if (out) out.addEventListener('click', () => api('POST', '/api/logout', {}).finally(() => { location.hash = ''; location.reload(); }));
   }
   function hideSetup() { const el = $('#setup'); if (el) el.remove(); }
   const brandMark = (n) => `<svg viewBox="0 0 32 32" width="${n}" height="${n}" aria-hidden="true"><ellipse cx="16" cy="26" rx="12" ry="4" fill="#0f6e6a"/><ellipse cx="16" cy="17.5" rx="8.5" ry="3.6" fill="#13908a"/><ellipse cx="16" cy="10" rx="5" ry="3" fill="#57b8b2"/></svg>`;
@@ -1605,14 +1615,14 @@
     const linked = !!(a.source || (a.type === 'Column' && parentOf(a.id) && parentOf(a.id).source));
     return `<fieldset class="ck"><legend>Check that runs against the source</legend>
       ${linked ? '' : '<p class="faint small" style="margin:0">This asset isn’t linked to a scanned source yet, so checks can’t run. You can still save a manual rule.</p>'}
-      <label>What to check<select name="ckind"><option value="">Manual — no automated check</option>${opts(Object.entries(CHECK_KINDS), linked ? (a.type === 'Column' ? 'not_null' : 'row_count') : '')}</select></label>
+      <label>What to check<select name="ckind"><option value="">Manual — no automated check</option>${opts(Object.entries(CHECK_KINDS).filter(([k]) => k !== 'sql' || can('steward')), linked ? (a.type === 'Column' ? 'not_null' : 'row_count') : '')}</select></label>
       <label data-f="col">Column${a.type === 'Column' ? `<input value="${esc(a.name.split('.').pop())}" disabled>` : `<select name="ccol">${opts(cols)}</select>`}</label>
       <label data-f="pattern">Regular expression<input name="cpattern" placeholder="^[A-Z]{2}$"></label>
       <div class="row2" data-f="min"><label>Minimum<input name="cmin" placeholder="e.g. 0, 1900-01-01, today-13y"></label><label data-f="max">Maximum<input name="cmax" placeholder="e.g. 1000, today"></label></div>
       <label data-f="values">Allowed values (comma-separated)<input name="cvalues" placeholder="web, app, store"></label>
       <label data-f="hours">Maximum age (hours)<input name="chours" type="number" step="any" min="0.1" value="24"></label>
       <label data-f="sql">SQL returning one number from 0 to 100<textarea name="csql" rows="3" placeholder="SELECT 100.0 * SUM(amount >= 0) / COUNT(*) FROM &quot;sales.orders&quot;"></textarea></label>
-      <div class="ck-test"><button type="button" class="btn sm" data-act="test-check" data-id="${a.id}">${ic('play')} Test against the source</button><span class="ck-result small"></span></div></fieldset>`;
+      <div class="ck-test"><button type="button" class="btn sm" data-act="test-check" data-id="${esc(a.id)}">${ic('play')} Test against the source</button><span class="ck-result small"></span></div></fieldset>`;
   }
   function syncCheckFields(f) {
     if (!f || !f.ckind) return;
@@ -1662,13 +1672,13 @@
         ${(drift.added || []).length ? `<p class="small muted"><b>New since the previous scan:</b> ${drift.added.map(esc).join(', ')}</p>` : ''}
         ${(s.notes || []).length ? `<ul class="small muted" style="margin:6px 0">${s.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
         <div class="card-h" style="margin:12px 0 0"><span class="faint small">${d ? 'Catalog database: ' + alink(d) : 'Scan to add it to the catalog'}</span>
-        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${c.id}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${c.id}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button><button class="btn sm" data-act="src-badload" data-id="${c.id}" title="Rebuild the warehouse with 45% of sales rows missing and a column half empty, then rescan">Simulate a bad load</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${c.id}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${c.id}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${c.id}">Remove</button></div></div></section>`;
+        <div class="actions"><button class="btn sm" data-act="src-test" data-id="${esc(c.id)}">Test connection</button>${c.id === 'cn_edw' ? `<button class="btn sm" data-act="src-pipeline" data-id="${esc(c.id)}" title="Rebuild the demo warehouse from its SQL models, then rescan">${ic('play')} Run demo pipeline</button><button class="btn sm" data-act="src-badload" data-id="${esc(c.id)}" title="Rebuild the warehouse with 45% of sales rows missing and a column half empty, then rescan">Simulate a bad load</button>` : ''}<button class="btn sm primary" data-act="src-scan" data-id="${esc(c.id)}" ${busy ? 'disabled' : ''}>${busy ? 'Scanning…' : 'Scan now'}</button><button class="btn sm ghost" data-act="src-edit" data-id="${esc(c.id)}">Edit</button><button class="btn sm ghost danger" data-act="src-del" data-id="${esc(c.id)}">Remove</button></div></div></section>`;
     }).join('');
   }
   function sourceForm(c) {
     c = c || { name: '', kind: 'sqlite', config: {} };
     const v = (k) => esc(c.config[k] || '');
-    openModal(`<form data-form="source" data-id="${c.id || ''}" class="mform"><h2>${c.id ? 'Edit source' : 'Add a data source'}</h2>
+    openModal(`<form data-form="source" data-id="${esc(c.id || '')}" class="mform"><h2>${c.id ? 'Edit source' : 'Add a data source'}</h2>
       <div class="row2"><label>Name<input name="name" required value="${esc(c.name)}" placeholder="e.g. finance_dw"></label><label>Type<select name="kind">${opts(Object.entries(SRC.kinds || { sqlite: 'SQLite database', csv: 'CSV folder', postgres: 'PostgreSQL' }), c.kind)}</select></label></div>
       <label data-k="sqlite csv">Path on the Cairn server<input name="path" value="${v('path')}" placeholder="demo/crm_prod.db or /data/exports"><span class="faint small">Relative paths start from the Cairn folder. Sources are opened read-only.</span></label>
       <div class="row2" data-k="postgres"><label>Host<input name="host" value="${v('host')}" placeholder="localhost"></label><label>Port<input name="port" value="${v('port')}" placeholder="5432"></label></div>
@@ -1707,7 +1717,7 @@
   function loadTokens() {
     api('GET', '/api/tokens').then((r) => {
       const el = $('#tokenList'); if (!el) return;
-      el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${t.id}">Revoke</button></div>`).join('') || empty('No tokens yet.');
+      el.innerHTML = r.tokens.map((t) => `<div class="row"><div class="grow" style="min-width:0"><b>${esc(t.name)}</b><div class="faint small"><code>${esc(t.prefix)}…</code> · created ${ago(t.created_at)} · ${t.last_used ? 'last used ' + ago(t.last_used) : 'never used'}</div></div><button class="btn sm ghost danger" data-act="token-revoke" data-id="${esc(t.id)}">Revoke</button></div>`).join('') || empty('No tokens yet.');
     }).catch((e) => toast(e.message));
   }
   function backupsHtml(r) {
@@ -1734,7 +1744,7 @@
       const el = $('#acctList');
       if (el) {
         el.innerHTML = ac.accounts.map((x) => { const u = U(x.user_id), self = x.id === API.me.account; return `<div class="row${x.active ? '' : ' off'}">${avatar(x.user_id)}<div class="grow" style="min-width:0"><b>${esc(u ? u.name : x.user_id)}</b>${self ? ' <span class="faint small">(you)</span>' : ''}<div class="faint small ellipsis">${esc(x.email)} · ${x.last_login ? 'last sign-in ' + ago(x.last_login) : 'never signed in'}${x.active ? '' : ' · <b>disabled</b>'}</div></div>
-          <select class="inp sm" data-act-change="acct-role" data-id="${x.id}" ${self ? 'disabled title="You can’t change your own role"' : ''}>${opts(Object.entries(ac.roles), x.role)}</select>${self ? '' : `<button class="btn sm ghost" data-act="acct-pw" data-id="${x.id}">Reset password</button><button class="btn sm ghost ${x.active ? 'danger' : ''}" data-act="acct-active" data-id="${x.id}">${x.active ? 'Disable' : 'Enable'}</button>`}</div>`; }).join('');
+          <select class="inp sm" data-act-change="acct-role" data-id="${esc(x.id)}" ${self ? 'disabled title="You can’t change your own role"' : ''}>${opts(Object.entries(ac.roles), x.role)}</select>${self ? '' : `<button class="btn sm ghost" data-act="acct-pw" data-id="${esc(x.id)}">Reset password</button><button class="btn sm ghost ${x.active ? 'danger' : ''}" data-act="acct-active" data-id="${esc(x.id)}">${x.active ? 'Disable' : 'Enable'}</button>`}</div>`; }).join('');
         applyGates(el);
       }
       const al = $('#auditList');
@@ -1753,7 +1763,7 @@
     const g = columnLineageSVG(a.id, up, down, trace && trace.id);
     const q = new URLSearchParams(); if (up !== 3) q.set('up', up); if (down !== 3) q.set('down', down);
     return `<section class="card"><div class="card-h"><h2>Column lineage</h2><div class="actions">${linViewSeg(base, 'columns', q)}${depthControls(base + '?view=columns', up, down).replace(/data-base="[^"]*"/g, `data-base="${base}"`)}</div></div>
-      ${trace ? `<div class="trace-bar">Tracing <b>${esc(trace.name)}</b> · ${g.traceUp} upstream and ${g.traceDown} downstream column${g.traceDown === 1 ? '' : 's'} <span class="grow"></span><a class="btn sm" href="#/asset/${trace.id}">Open column</a><button class="btn sm ghost" data-act="col-trace" data-id="">Clear</button></div>` : ''}
+      ${trace ? `<div class="trace-bar">Tracing <b>${esc(trace.name)}</b> · ${g.traceUp} upstream and ${g.traceDown} downstream column${g.traceDown === 1 ? '' : 's'} <span class="grow"></span><a class="btn sm" href="#/asset/${esc(trace.id)}">Open column</a><button class="btn sm ghost" data-act="col-trace" data-id="">Clear</button></div>` : ''}
       ${g.edges ? `<div class="lin-wrap">${g.svg}</div><p class="faint small" style="margin:10px 0 0">${g.tables} tables · ${g.edges} column links. Click a column to trace where it comes from and where it goes; hover a link to see the SQL. Dashed links transform the data.</p>` : empty('No column-level lineage recorded around this table. Scan a source that has SQL models or views to harvest it.')}</section>`;
   }
   function columnLineageSVG(focusId, upDepth, downDepth, traceId) {
@@ -1802,7 +1812,7 @@
       const t = A(id);
       return `<g class="cl-table${id === focusId ? ' focus' : ''}" transform="translate(${p.x},${p.y})"><rect class="box" width="${TW}" height="${p.h}" rx="8"/><rect width="${TW}" height="${HD - 6}" rx="8" class="hd"/>
         <g data-act="lin-go" data-id="${id}" style="cursor:pointer"><title>${esc(t.name)}</title><text x="12" y="19" font-weight="600">${esc(trunc(t.name, 30))}</text></g>
-        ${p.cols.map((c, i) => `<g class="cl-col${lit ? (lit.has(c.id) ? ' on' : ' dim') : ''}${c.id === traceId ? ' me' : ''}" data-act="col-trace" data-id="${c.id === traceId ? '' : c.id}" transform="translate(0,${HD + i * RH})"><title>${esc(c.name)}${c.attrs['Data type'] ? ' · ' + esc(c.attrs['Data type']) : ''}</title><rect width="${TW}" height="${RH}" class="hit"/><circle cx="12" cy="${RH / 2}" r="3" fill="${sensitive(c) ? 'var(--bad)' : TYPE_META.Column.color}"/><text x="22" y="${RH / 2 + 4}">${esc(trunc(c.name.split('.').pop(), 24))}</text><text x="${TW - 10}" y="${RH / 2 + 4}" text-anchor="end" class="ty">${esc(String(c.attrs['Data type'] || '').toLowerCase().slice(0, 12))}</text></g>`).join('')}</g>`;
+        ${p.cols.map((c, i) => `<g class="cl-col${lit ? (lit.has(c.id) ? ' on' : ' dim') : ''}${c.id === traceId ? ' me' : ''}" data-act="col-trace" data-id="${esc(c.id === traceId ? '' : c.id)}" transform="translate(0,${HD + i * RH})"><title>${esc(c.name)}${c.attrs['Data type'] ? ' · ' + esc(c.attrs['Data type']) : ''}</title><rect width="${TW}" height="${RH}" class="hit"/><circle cx="12" cy="${RH / 2}" r="3" fill="${sensitive(c) ? 'var(--bad)' : TYPE_META.Column.color}"/><text x="22" y="${RH / 2 + 4}">${esc(trunc(c.name.split('.').pop(), 24))}</text><text x="${TW - 10}" y="${RH / 2 + 4}" text-anchor="end" class="ty">${esc(String(c.attrs['Data type'] || '').toLowerCase().slice(0, 12))}</text></g>`).join('')}</g>`;
     }).join('');
     return { svg: `<svg width="${W}" height="${H + PD}" viewBox="0 0 ${W} ${H + PD}" role="img" aria-label="Column lineage graph">${edgeSvg}${boxes}</svg>`, tables: pos.size, edges: edges.length, traceUp: tUp, traceDown: tDown };
   }
@@ -1839,12 +1849,12 @@
   const slackRowHtml = (d) => `<div class="row${d.active ? '' : ' off'}"><div class="grow" style="min-width:0"><b>${esc(d.name)}</b>
       <div class="faint small ellipsis"><code>${esc(d.url)}</code>${d.last ? ` · last message ${d.last.status === 'sent' ? 'sent' : d.last.status === 'failed' ? 'failed' : 'queued'} ${ago(d.last.at)}` : ''}</div>
       <div class="chips" style="margin-top:4px">${d.events.map((e) => `<span class="chip">${esc(ALERT_EVENT_LABEL[e] || e)}</span>`).join('')}${d.events.includes('incident') && d.min_severity !== 'Low' ? `<span class="chip">${esc(d.min_severity)} and above</span>` : ''}</div></div>
-      <label class="chk small"><input type="checkbox" data-act-change="slack-active" data-id="${d.id}" ${d.active ? 'checked' : ''}> On</label>
-      <button class="btn sm ghost" data-act="slack-test" data-id="${d.id}">Send test</button><button class="btn sm ghost" data-act="slack-edit" data-id="${d.id}">Edit</button><button class="btn sm ghost danger" data-act="slack-del" data-id="${d.id}">Remove</button></div>`;
+      <label class="chk small"><input type="checkbox" data-act-change="slack-active" data-id="${esc(d.id)}" ${d.active ? 'checked' : ''}> On</label>
+      <button class="btn sm ghost" data-act="slack-test" data-id="${esc(d.id)}">Send test</button><button class="btn sm ghost" data-act="slack-edit" data-id="${esc(d.id)}">Edit</button><button class="btn sm ghost danger" data-act="slack-del" data-id="${esc(d.id)}">Remove</button></div>`;
   function deliveriesHtml(list) {
     return list.map((x) => {
       const cls = x.status === 'sent' ? 'ok' : x.status === 'failed' ? 'bad' : 'grey', label = x.status === 'pending' ? (x.attempts ? 'Retrying' : 'Queued') : x.status === 'sent' ? 'Sent' : 'Failed';
-      const subj = x.preview ? `<button class="linkish" data-act="mail-preview" data-id="${x.id}">${esc(x.subject)}</button>` : esc(x.subject);
+      const subj = x.preview ? `<button class="linkish" data-act="mail-preview" data-id="${esc(x.id)}">${esc(x.subject)}</button>` : esc(x.subject);
       return `<div class="row"><span class="chip delivery-ch">${x.channel === 'slack' ? 'Slack' : 'Email'}</span><div class="grow" style="min-width:0"><div class="ellipsis">${subj}</div>
         <div class="faint small ellipsis">${esc(x.target || '')} · ${ago(x.sent_at || x.created_at)}${x.last_error ? ` · <span class="bad">${esc(x.last_error)}</span>` : ''}</div></div>${pill(label, cls)}</div>`;
     }).join('') || empty('Nothing sent yet.');
@@ -1861,7 +1871,7 @@
   }
   function slackForm(d) {
     const ev = d ? d.events : ['incident', 'approval'];
-    openModal(`<form data-form="slack" ${d ? `data-id="${d.id}"` : ''} class="mform"><h2>${d ? 'Edit Slack channel' : 'Add Slack channel'}</h2>
+    openModal(`<form data-form="slack" ${d ? `data-id="${esc(d.id)}"` : ''} class="mform"><h2>${d ? 'Edit Slack channel' : 'Add Slack channel'}</h2>
       <label>Name<input name="name" required maxlength="80" value="${esc(d ? d.name : '')}" placeholder="e.g. #data-incidents"></label>
       <label>Webhook URL<input name="url" type="text" autocomplete="off" ${d ? '' : 'required'} placeholder="${d ? esc(d.url) + ' (leave blank to keep)' : 'https://hooks.slack.com/services/…'}"><span class="faint small">In Slack: Apps → Incoming Webhooks → Add to a channel, then paste the URL here.</span></label>
       <fieldset class="mchoice"><legend>Send to this channel</legend>${ALERT_EVENTS.map(([k, l]) => `<label class="chk"><input type="checkbox" name="events" value="${k}" ${ev.includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset>
@@ -1980,10 +1990,10 @@
     if (t.status !== 'Open') acts = pill(t.resolution || 'Done', t.resolution === 'Rejected' || t.resolution === 'Declined' ? 'bad' : 'ok');
     else if (t.type === 'Issue') acts = `<a class="btn sm" href="#/quality?tab=incidents">Open incident</a>`;
     else if (!canDecide(t)) acts = `<span class="faint small">Waiting on ${esc(uname(t.assignee))}</span>`;
-    else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${t.id}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${t.id}">Accept</button>`;
-    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${t.id}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${t.id}">Approve</button>`;
-    else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${t.id}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${t.id}">Approve</button>`;
-    return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${TASK_LABEL[t.type] || t.type}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
+    else if (t.type === 'Suggestion') acts = `<button class="btn sm" data-act="task" data-op="decline" data-id="${esc(t.id)}">Decline</button><button class="btn sm primary" data-act="task" data-op="accept" data-id="${esc(t.id)}">Accept</button>`;
+    else if (t.run) acts = `<button class="btn sm" data-act="wf-decide" data-op="reject" data-id="${esc(t.id)}">${t.type === 'Access' ? 'Deny' : 'Reject'}</button><button class="btn sm primary" data-act="wf-decide" data-op="approve" data-id="${esc(t.id)}">Approve</button>`;
+    else acts = `<button class="btn sm" data-act="task" data-op="reject" data-id="${esc(t.id)}">Reject</button><button class="btn sm primary" data-act="task" data-op="approve" data-id="${esc(t.id)}">Approve</button>`;
+    return `<div class="row ask-task"><span class="pill ${TASK_CLS[t.type] || 'info'}">${esc(TASK_LABEL[t.type] || t.type)}</span><div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:500">${esc(t.title)}</div><div class="faint small">${a ? alink(a) : ''} ${dueLabel(t)}</div></div><div class="actions">${acts}</div></div>`;
   }
   function askCard(it) {
     const r = it.res;
@@ -2003,7 +2013,7 @@
         ${(f.contracts || []).length || people.length ? `<div>${(f.contracts || []).length ? `<h4>Data contracts</h4>${f.contracts.map((c) => `<div class="row">${alink(A(c.id))}<span class="grow"></span><span class="pill ${c.effect === 'breach' ? 'bad' : 'warn'}">${c.effect === 'breach' ? 'Would breach' : 'At risk'}</span></div>`).join('')}` : ''}
         ${people.length ? `<h4 style="margin-top:10px">People to tell</h4>${people.slice(0, 6).map((p) => `<div class="row">${person(p.id, true)}<span class="grow"></span><span class="faint small">${esc(p.roles.join(', '))}</span></div>`).join('')}` : ''}</div>` : ''}</div>` : ''}
       <div class="ask-foot"><span class="faint small">${r.source === 'cairn' ? 'Answered by Cairn from catalog facts' : r.source === 'local' ? 'Catalog search in this browser' : `Written by Claude (${esc(r.source)}) from catalog facts`}</span>
-        <span class="actions">${a ? `${alink(a)}<a class="btn sm" href="#/asset/${a.id}/lineage${a.type === 'Table' ? '?view=columns' : ''}">Open lineage</a>${f.counts && f.counts.impacted ? `<button class="btn sm" data-act="announce" data-id="${a.id}" data-kind="Change">${ic('megaphone')} Announce a change</button>` : ''}` : r.intent === 'privacy' ? '<a class="btn sm" href="#/policies">Open Policies & Privacy</a>' : r.intent === 'quality' ? '<a class="btn sm" href="#/quality">Open Data Quality</a>' : r.intent === 'tasks' ? '<a class="btn sm" href="#/tasks">Open Tasks</a>' : ''}</span></div></div></section>`;
+        <span class="actions">${a ? `${alink(a)}<a class="btn sm" href="#/asset/${esc(a.id)}/lineage${a.type === 'Table' ? '?view=columns' : ''}">Open lineage</a>${f.counts && f.counts.impacted ? `<button class="btn sm" data-act="announce" data-id="${esc(a.id)}" data-kind="Change">${ic('megaphone')} Announce a change</button>` : ''}` : r.intent === 'privacy' ? '<a class="btn sm" href="#/policies">Open Policies & Privacy</a>' : r.intent === 'quality' ? '<a class="btn sm" href="#/quality">Open Data Quality</a>' : r.intent === 'tasks' ? '<a class="btn sm" href="#/tasks">Open Tasks</a>' : ''}</span></div></div></section>`;
   }
   function paintConversation(scroll) {
     if (!$('#askOut')) { render(); }
@@ -2050,7 +2060,7 @@
       if (mine !== ASK.seq) return;
       ASK.hits = hits.slice(0, 5); ASK.sel = -1;
       if (!ASK.hits.length) { s.classList.add('hidden'); return; }
-      s.innerHTML = ASK.hits.map((a, i) => `<a href="#/asset/${a.id}" data-i="${i}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span><span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('')
+      s.innerHTML = ASK.hits.map((a, i) => `<a href="#/asset/${esc(a.id)}" data-i="${i}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span><span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('')
         + `<div class="ask-sugg-foot faint small">Press Enter to ask “${esc(t)}”</div>`;
       s.classList.remove('hidden');
     };
@@ -2123,7 +2133,7 @@
     'token-revoke': (el) => { if (!confirm('Revoke this token? Anything using it stops working immediately.')) return; api('DELETE', '/api/tokens/' + el.dataset.id, {}).then(() => { toast('Token revoked'); loadTokens(); }).catch((e) => toast(e.message)); },
     'token-copy': (el) => { const t = $('#newToken'); navigator.clipboard.writeText(t.value).then(() => toast('Copied'), () => { t.select(); toast('Press Ctrl/⌘+C to copy'); }); },
     'col-trace': (el) => { const { parts, q } = parseHash(); if (el.dataset.id) q.set('col', el.dataset.id); else q.delete('col'); go('#/' + parts.map(encodeURIComponent).join('/') + '?' + q.toString()); },
-    'acct-pw': (el) => openModal(`<form data-form="acctpw" data-id="${el.dataset.id}" class="mform"><h2>Reset password</h2><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="faint small" style="margin:0">Their current sessions are signed out.</p>${mActions('Reset password')}</form>`),
+    'acct-pw': (el) => openModal(`<form data-form="acctpw" data-id="${esc(el.dataset.id)}" class="mform"><h2>Reset password</h2><label>New password<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="faint small" style="margin:0">Their current sessions are signed out.</p>${mActions('Reset password')}</form>`),
     'acct-active': (el) => {
       const x = ACC.list.find((a) => a.id === el.dataset.id);
       if (x.active && !confirm(`Disable ${x.email}? They are signed out immediately.`)) return;
@@ -2227,7 +2237,7 @@
       const live = [...db.assets.filter((a) => a.workflow && a.workflow.wf === w.id), ...(db.access || []).filter((x) => x.workflow && x.workflow.wf === w.id).map((x) => A(x.assetId))].filter(Boolean);
       return `<section class="card wf-card"><div class="card-h"><div><h2 style="margin:0">${esc(w.name)} ${w.active ? '<span class="pill ok">Active</span>' : '<span class="pill grey">Off</span>'}</h2>
         <div class="faint small">${{ certification: 'Starts when someone requests certification', access: 'Starts when someone requests access to data' }[w.trigger] || 'Starts when someone submits an asset for review'} · ${(w.types || []).length ? w.types.map(esc).join(', ') : 'all asset types'}${w.trigger === 'approval' ? ` · if rejected, back to ${esc(w.onReject || 'Rejected')}` : ''}</div></div>
-        <div class="actions"><button class="btn sm" data-act="model-wf-toggle" data-id="${w.id}">${w.active ? 'Turn off' : 'Turn on'}</button><button class="btn sm" data-act="model-wf" data-id="${w.id}">Edit</button><button class="xbtn" title="Delete workflow" data-act="model-wf-del" data-id="${w.id}">×</button></div></div>
+        <div class="actions"><button class="btn sm" data-act="model-wf-toggle" data-id="${esc(w.id)}">${w.active ? 'Turn off' : 'Turn on'}</button><button class="btn sm" data-act="model-wf" data-id="${esc(w.id)}">Edit</button><button class="xbtn" title="Delete workflow" data-act="model-wf-del" data-id="${esc(w.id)}">×</button></div></div>
         ${w.description ? `<p class="muted" style="margin:0 0 10px">${esc(w.description)}</p>` : ''}
         <div class="wf-flow"><span class="wf-node start">${{ certification: 'Certification requested', access: 'Access requested' }[w.trigger] || 'Submitted for review'}</span>${(w.steps || []).map((s, i) => `<span class="wf-arrow">→</span><span class="wf-node"><b>${i + 1}. ${esc(s.name)}</b><span>${esc(assigneeLabel(s.assignee))}${s.mode === 'all' ? ' (all must approve)' : ''}</span>${s.onlyIfSensitive ? '<span>only for personal data</span>' : ''}${s.dueDays ? `<span>within ${s.dueDays} day${s.dueDays === 1 ? '' : 's'}</span>` : ''}</span>`).join('')}<span class="wf-arrow">→</span><span class="wf-node end">${{ certification: 'Certified', access: 'Access approved' }[w.trigger] || 'Accepted'}</span></div>
         ${live.length ? `<div class="faint small" style="margin-top:10px">In progress: ${live.map((a) => alink(a)).join(' ')}</div>` : ''}</section>`;
@@ -2404,7 +2414,7 @@
         <div class="actions"><button class="btn" data-act="team-edit" data-id="${esc(t.id)}">Edit</button><button class="btn danger" data-act="team-del" data-id="${esc(t.id)}">Delete</button></div></div>
       <div class="split"><div class="stack">
         <section class="card flush"><div class="card-h pad"><h2>Assets this team owns</h2><span class="cnt">${assets.length}</span></div>
-          ${assets.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Status</th><th>Tier</th><th>Owner</th></tr></thead><tbody>${assets.map((a) => `<tr data-href="#/asset/${a.id}"><td>${alink(a)}</td><td>${pill(a.status)}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${person(a.owner, true)}</td></tr>`).join('')}</tbody></table></div>` : empty('This team doesn’t own any assets yet. Choose it as the “Owning team” when you edit an asset.')}</section>
+          ${assets.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Status</th><th>Tier</th><th>Owner</th></tr></thead><tbody>${assets.map((a) => `<tr data-href="#/asset/${esc(a.id)}"><td>${alink(a)}</td><td>${pill(a.status)}</td><td>${tierBadge(a.tier) || '<span class="faint">—</span>'}</td><td>${person(a.owner, true)}</td></tr>`).join('')}</tbody></table></div>` : empty('This team doesn’t own any assets yet. Choose it as the “Owning team” when you edit an asset.')}</section>
         <section class="card"><div class="card-h"><h2>Open tasks routed to this team</h2><span class="cnt">${tasks.length}</span></div>
           ${tasks.length ? tasks.map(taskFull).join('') : empty('Nothing is waiting on this team. Tasks appear here when a workflow step is routed to the team.')}</section>
       </div>
@@ -2415,7 +2425,7 @@
   function teamForm(t) {
     const isNew = !t;
     t = t || { name: '', description: '', leads: [db.currentUser], members: [db.currentUser] };
-    const box = (name, sel) => db.users.map((u) => `<label class="chk"><input type="checkbox" name="${name}" value="${u.id}" ${(sel || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('');
+    const box = (name, sel) => db.users.map((u) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(u.id)}" ${(sel || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('');
     openModal(`<form data-form="team" data-id="${isNew ? '' : esc(t.id)}" class="mform"><h2>${isNew ? 'New team' : 'Edit team'}</h2>
       <label>Name<input name="name" required maxlength="80" value="${esc(t.name)}" placeholder="e.g. Finance Data"></label>
       <label>What does this team look after?<textarea name="description" rows="2" maxlength="300">${esc(t.description)}</textarea></label>
@@ -2568,14 +2578,14 @@
       if (!x || x.status !== 'Pending') { render(); return; }
       if (!confirm('Withdraw this access request?')) return;
       if (x.workflow) cancelRun(x);
-      else { Object.assign(x, { status: 'Withdrawn', decidedAt: now() }); log(A(x.assetId), 'withdrew a request for access to', uname(x.requester)); }
+      else { Object.assign(x, { status: 'Withdrawn', decidedAt: now() }); log(A(x.assetId), ACCESS_LOG); }
       save(); toast('Request withdrawn'); render();
     },
     'access-provision': (el) => {
       const x = (db.access || []).find((y) => y.id === el.dataset.id), a = x && A(x.assetId);
       if (!x || !a) return;
       Object.assign(x, { provisioned: true, provisionedBy: db.currentUser, provisionedAt: now() });
-      log(a, 'provisioned access to', uname(x.requester));
+      log(a, ACCESS_LOG);
       notify([x.requester], `Your access to “${a.name}” is set up`, `#/asset/${a.id}/access`, 'outcome');
       save(); toast(`Recorded: ${uname(x.requester)}’s access is set up`); render();
     },
@@ -2594,14 +2604,14 @@
         status: 'Pending', createdAt: now(), decidedAt: null, decidedBy: null, expiresAt: null, provisioned: false, provisionedBy: null, provisionedAt: null, workflow: null, lastWorkflow: null, note: String(fd.get('note') || '').trim().slice(0, 2000) };
       db.access.unshift(acc);
       startWorkflow(acc, wf, 'access');
-      log(a, 'requested access to', `${acc.level} ${durationText(acc)}`);
+      log(a, ACCESS_LOG);
       save(); closeModal(); toast(acc.workflow ? `Request sent — ${acc.workflow.steps[acc.workflow.step].name} is next` : 'Request sent'); go(`#/asset/${a.id}/access`);
     },
     'access-revoke'(f) {
       const x = (db.access || []).find((y) => y.id === f.dataset.id), a = x && A(x.assetId), reason = String(new FormData(f).get('reason') || '').trim();
       if (!x || !a || !reason) return;
       Object.assign(x, { status: 'Revoked', revokedAt: now(), revokedBy: db.currentUser, revokeReason: reason });
-      log(a, 'revoked access to', `${uname(x.requester)}: ${reason}`);
+      log(a, ACCESS_LOG);
       notify([x.requester], `Your access to “${a.name}” was ended: ${reason}`, `#/asset/${a.id}/access`, 'outcome');
       save(); closeModal(); toast('Access revoked'); render();
     },
@@ -2780,7 +2790,7 @@
     'cat-more': () => { BULK.limit += 100; renderCat(); },
   };
   const BULK_CHANGE_ACTIONS = {
-    'bulk-toggle': (t) => { if (t.checked) BULK.sel.add(t.dataset.id); else BULK.sel.delete(t.dataset.id); renderCat(); const el = $(`#cat-body input[data-id="${t.dataset.id}"]`); if (el) el.focus(); },
+    'bulk-toggle': (t) => { if (t.checked) BULK.sel.add(t.dataset.id); else BULK.sel.delete(t.dataset.id); renderCat(); const el = $(`#cat-body input[data-id="${CSS.escape(t.dataset.id)}"]`); if (el) el.focus(); },
     'bulk-page': (t) => {
       const shown = catSorted().list.slice(0, BULK.limit);
       shown.forEach((a) => (t.checked ? BULK.sel.add(a.id) : BULK.sel.delete(a.id)));
@@ -2805,16 +2815,16 @@
     if (isNew && !a.domainId) a.domainId = suggestDomain(a.type);
     const parent = isNew ? null : parentOf(a.id);
     const containers = db.assets.filter((x) => ['Database', 'Table', 'Business Term', 'KPI'].includes(x.type) && x.id !== a.id).sort(byName);
-    openModal(`<form data-form="asset" data-id="${isNew ? '' : a.id}" class="mform">
+    openModal(`<form data-form="asset" data-id="${isNew ? '' : esc(a.id)}" class="mform">
       <h2>${isNew ? 'Create asset' : 'Edit asset'}</h2>
       <label>Name<input name="name" required maxlength="160" value="${esc(a.name)}"></label>
       <div class="row2"><label>Type<select name="type">${opts(Object.keys(TYPE_META), a.type)}</select></label><label>Domain<select name="domainId">${domainOpts(a.domainId)}</select></label></div>
-      <div class="row2">${isNew ? `<label>Initial status<select name="status">${opts(['Candidate', 'Accepted'], 'Candidate')}</select></label>` : ''}<label>Criticality<select name="tier">${tierOpts(a.tier || '')}</select></label></div>
+      <div class="row2">${isNew ? `<label>Initial status<select name="status">${opts(can('steward') ? ['Candidate', 'Accepted'] : ['Candidate'], 'Candidate')}</select></label>` : ''}<label>Criticality<select name="tier">${tierOpts(a.tier || '')}</select></label></div>
       <label>Part of / broader term <span class="faint">(optional)</span><select name="parent"><option value="">— none —</option>${opts(containers.map((x) => [x.id, `${x.type}: ${x.name}`]), parent ? parent.id : '')}</select></label>
       <label>Definition / description<textarea name="description" rows="4">${esc(a.description)}</textarea></label>
       <div class="row2"><label>Owner<select name="owner">${userOpts(a.owner, true)}</select></label><label>Steward<select name="steward">${userOpts(a.steward, true)}</select></label></div>
       ${(db.teams || []).length || a.ownerTeam ? `<label>Owning team <span class="faint">(optional)</span><select name="ownerTeam"><option value="">— No team —</option>${opts((db.teams || []).map((x) => [x.id, x.name]), a.ownerTeam || '')}</select></label>` : ''}
-      <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${u.id}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
+      <fieldset class="biz-only"${BIZ.includes(a.type) ? '' : ' hidden'}><legend>Reviewers (approve terms & KPIs)</legend>${db.users.map((u) => `<label class="chk"><input type="checkbox" name="reviewers" value="${esc(u.id)}" ${(a.reviewers || []).includes(u.id) ? 'checked' : ''}> ${esc(u.name)}</label>`).join('')}</fieldset>
       <fieldset><legend>Classification</legend>${CLASSIFICATIONS.map((c) => `<label class="chk"><input type="checkbox" name="cls" value="${c}" ${a.classifications.includes(c) ? 'checked' : ''}> ${c}</label>`).join('')}</fieldset>
       <div class="attr-slot">${attrFieldsHtml(a.type, a.attrs)}</div>
       <label>Other attributes <span class="faint">(one per line — key: value)</span><textarea name="attrs" rows="3" placeholder="Retention: 7 years">${esc(Object.entries(a.attrs || {}).filter(([k]) => !attrDefs(a.type).some((d) => d.label === k)).map(([k, v]) => k + ': ' + v).join('\n'))}</textarea></label>
@@ -2823,7 +2833,7 @@
   function relForm(a, kind) {
     const choices = Object.entries(REL).flatMap(([t, m]) => [...(relAllowed(m, a, 'out') ? [[`${t}|out`, `${a.name} ${m.fwd} …`]] : []), ...(t === 'related' || !relAllowed(m, a, 'in') ? [] : [[`${t}|in`, `${a.name} ${m.rev} …`]])]);
     const sel = choices.some((c) => c[0] === kind) ? kind : (choices.find((c) => c[0] === 'related|out') || choices[0])[0];
-    openModal(`<form data-form="rel" data-id="${a.id}" class="mform"><h2>Add relation</h2>
+    openModal(`<form data-form="rel" data-id="${esc(a.id)}" class="mform"><h2>Add relation</h2>
       <label>Relation<select name="kind">${opts(choices, sel)}</select></label>
       <label>Asset<select name="target" required>${relTargets(a, sel)}</select></label>${mActions('Add relation')}</form>`);
   }
@@ -2832,7 +2842,7 @@
     return assetOpts(a.id, '', (x) => !rt || relTargetOk(rt, x, dir));
   }
   function ruleForm(a) {
-    openModal(`<form data-form="rule" data-id="${a.id}" class="mform"><h2>New data quality rule</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
+    openModal(`<form data-form="rule" data-id="${esc(a.id)}" class="mform"><h2>New data quality rule</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
       <label>Rule name<input name="name" required placeholder="e.g. postal_code matches country format"></label>
       <div class="row2"><label>Dimension<select name="dimension">${opts(DIMENSIONS)}</select></label><label>Pass threshold (%)<input name="threshold" type="number" min="0" max="100" step="any" value="98"></label></div>
       ${API.on ? checkFields(a) : '<label>Check expression <span class="faint">(documentation only)</span><textarea name="expr" rows="2" placeholder="share of rows where email matches the address pattern"></textarea></label>'}${mActions('Create rule')}</form>`);
@@ -2840,18 +2850,18 @@
   }
   function issueForm(a) {
     const sev = a.tier === 1 ? 'Critical' : a.tier === 2 ? 'High' : 'Medium';
-    openModal(`<form data-form="issue" data-id="${a.id}" class="mform"><h2>Report a data incident</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
+    openModal(`<form data-form="issue" data-id="${esc(a.id)}" class="mform"><h2>Report a data incident</h2><p class="muted" style="margin:-6px 0 0">On <b>${esc(a.name)}</b></p>
       <label>Summary<input name="title" required placeholder="What's wrong?"></label>
       <label>Details<textarea name="note" rows="3"></textarea></label>
       <div class="row2"><label>Severity<select name="severity">${opts(SEVERITIES, sev)}</select></label><label>Assign to<select name="assignee">${userOpts(a.steward || a.owner || db.currentUser)}</select></label></div>${mActions('Open incident')}</form>`);
   }
   function resolveForm(t) {
-    openModal(`<form data-form="resolve" data-id="${t.id}" class="mform"><h2>Resolve incident</h2><p class="muted" style="margin:-6px 0 0">${esc(t.title)}</p>
+    openModal(`<form data-form="resolve" data-id="${esc(t.id)}" class="mform"><h2>Resolve incident</h2><p class="muted" style="margin:-6px 0 0">${esc(t.title)}</p>
       <label>Resolution<select name="resolution">${opts(RESOLUTIONS)}</select></label>
       <label>Root cause<textarea name="rootCause" rows="3" required placeholder="What caused it, and what changed to fix it?"></textarea></label>${mActions('Resolve')}</form>`);
   }
   function announceForm(a, kind) {
-    openModal(`<form data-form="announce" data-id="${a.id}" class="mform"><h2>Post an announcement</h2><p class="muted" style="margin:-6px 0 0">Shown on <b>${esc(a.name)}</b> and on everyone's home page while active.</p>
+    openModal(`<form data-form="announce" data-id="${esc(a.id)}" class="mform"><h2>Post an announcement</h2><p class="muted" style="margin:-6px 0 0">Shown on <b>${esc(a.name)}</b> and on everyone's home page while active.</p>
       <div class="row2"><label>Type<select name="kind">${opts(ANN_KINDS, kind || 'Notice')}</select></label><span></span></div>
       <label>Title<input name="title" required maxlength="120"></label>
       <label>Details<textarea name="body" rows="3" required></textarea></label>
@@ -2860,32 +2870,32 @@
   function productForm(p) {
     const isNew = !p;
     p = p || { name: '', description: '', communityId: db.communities[0].id, owner: db.currentUser, stage: 'Ideation', consumers: '' };
-    openModal(`<form data-form="product" data-id="${isNew ? '' : p.id}" class="mform"><h2>${isNew ? 'New data product' : 'Edit data product'}</h2>
+    openModal(`<form data-form="product" data-id="${isNew ? '' : esc(p.id)}" class="mform"><h2>${isNew ? 'New data product' : 'Edit data product'}</h2>
       <label>Name<input name="name" required value="${esc(p.name)}"></label>
       <label>Purpose<textarea name="description" rows="3">${esc(p.description)}</textarea></label>
       <div class="row2"><label>Community<select name="communityId">${opts(db.communities.map((c) => [c.id, c.name]), p.communityId)}</select></label><label>Lifecycle stage<select name="stage">${opts(PRODUCT_STAGES, p.stage)}</select></label></div>
       <div class="row2"><label>Owner<select name="owner">${userOpts(p.owner)}</select></label><label>Consumers<input name="consumers" value="${esc(p.consumers)}" placeholder="Who relies on it?"></label></div>${mActions(isNew ? 'Create' : 'Save')}</form>`);
   }
   function productAssetForm(p, assetId) {
-    if (p) openModal(`<form data-form="product-asset" data-id="${p.id}" class="mform"><h2>Add asset to ${esc(p.name)}</h2><label>Asset<select name="asset" required>${assetOpts(null, null, (a) => !p.assets.includes(a.id))}</select></label>${mActions('Add')}</form>`);
-    else openModal(`<form data-form="product-asset" data-asset="${assetId}" class="mform"><h2>Add to a data product</h2>${db.products.length ? `<label>Data product<select name="product">${opts(db.products.map((x) => [x.id, x.name]))}</select></label>${mActions('Add')}` : `<p class="muted">No data products exist yet. Create one from Domains & Products.</p><div class="m-actions"><button type="button" class="btn" data-act="close-modal">Close</button></div>`}</form>`);
+    if (p) openModal(`<form data-form="product-asset" data-id="${esc(p.id)}" class="mform"><h2>Add asset to ${esc(p.name)}</h2><label>Asset<select name="asset" required>${assetOpts(null, null, (a) => !p.assets.includes(a.id))}</select></label>${mActions('Add')}</form>`);
+    else openModal(`<form data-form="product-asset" data-asset="${esc(assetId)}" class="mform"><h2>Add to a data product</h2>${db.products.length ? `<label>Data product<select name="product">${opts(db.products.map((x) => [x.id, x.name]))}</select></label>${mActions('Add')}` : `<p class="muted">No data products exist yet. Create one from Domains & Products.</p><div class="m-actions"><button type="button" class="btn" data-act="close-modal">Close</button></div>`}</form>`);
   }
   function contractForm(a) {
     const c = a.contract || { requiredColumns: [], freshnessHours: 24, minQuality: 98, terms: '', owner: a.owner || db.currentUser };
     const cols = childrenOf(a.id).filter((x) => x.type === 'Column').sort(byName);
-    openModal(`<form data-form="contract" data-id="${a.id}" class="mform"><h2>${a.contract ? 'Edit' : 'Create'} data contract</h2><p class="muted" style="margin:-6px 0 0">For <b>${esc(a.name)}</b></p>
-      <fieldset><legend>Guaranteed columns</legend>${cols.map((x) => `<label class="chk"><input type="checkbox" name="cols" value="${x.id}" ${c.requiredColumns.includes(x.id) ? 'checked' : ''}> ${esc(x.name.split('.').pop())}</label>`).join('') || '<span class="faint small">No columns cataloged for this table.</span>'}</fieldset>
-      <div class="row2"><label>Freshness (max hours)<input type="number" name="freshness" min="0.1" step="any" value="${c.freshnessHours}" required></label><label>Minimum quality (%)<input type="number" name="minQuality" min="0" max="100" step="any" value="${c.minQuality}" required></label></div>
+    openModal(`<form data-form="contract" data-id="${esc(a.id)}" class="mform"><h2>${a.contract ? 'Edit' : 'Create'} data contract</h2><p class="muted" style="margin:-6px 0 0">For <b>${esc(a.name)}</b></p>
+      <fieldset><legend>Guaranteed columns</legend>${cols.map((x) => `<label class="chk"><input type="checkbox" name="cols" value="${esc(x.id)}" ${c.requiredColumns.includes(x.id) ? 'checked' : ''}> ${esc(x.name.split('.').pop())}</label>`).join('') || '<span class="faint small">No columns cataloged for this table.</span>'}</fieldset>
+      <div class="row2"><label>Freshness (max hours)<input type="number" name="freshness" min="0.1" step="any" value="${esc(c.freshnessHours)}" required></label><label>Minimum quality (%)<input type="number" name="minQuality" min="0" max="100" step="any" value="${esc(c.minQuality)}" required></label></div>
       <label>Contract owner<select name="owner">${userOpts(c.owner)}</select></label>
       <label>Terms of use<textarea name="terms" rows="3" placeholder="Who may use this data, and for what?">${esc(c.terms)}</textarea></label>${mActions(a.contract ? 'Save contract' : 'Create contract')}</form>`);
   }
   function suggestForm(a) {
-    openModal(`<form data-form="suggest" data-id="${a.id}" class="mform"><h2>Suggest a change</h2><p class="muted" style="margin:-6px 0 0">Your proposal goes to ${esc(uname(a.steward || a.owner))} for review. Nothing changes until they accept it.</p>
+    openModal(`<form data-form="suggest" data-id="${esc(a.id)}" class="mform"><h2>Suggest a change</h2><p class="muted" style="margin:-6px 0 0">Your proposal goes to ${esc(uname(a.steward || a.owner))} for review. Nothing changes until they accept it.</p>
       <label>Proposed ${isBiz(a) ? 'definition' : 'description'}<textarea name="proposed" rows="5" required>${esc(a.description)}</textarea></label>
       <label>Why? <span class="faint">(optional)</span><input name="reason" placeholder="e.g. aligns with finance’s definition"></label>${mActions('Send suggestion')}</form>`);
   }
   function kpiForm(k) {
-    openModal(`<form data-form="kpi" data-id="${k.id}" class="mform"><h2>${esc(KPI_METRICS[k.metric][0])}</h2><p class="muted" style="margin:-6px 0 0">${esc(KPI_METRICS[k.metric][1])}</p><label>Target (%)<input type="number" name="target" min="0" max="100" step="any" value="${k.target}" required></label>${mActions('Save target')}</form>`);
+    openModal(`<form data-form="kpi" data-id="${esc(k.id)}" class="mform"><h2>${esc(KPI_METRICS[k.metric][0])}</h2><p class="muted" style="margin:-6px 0 0">${esc(KPI_METRICS[k.metric][1])}</p><label>Target (%)<input type="number" name="target" min="0" max="100" step="any" value="${esc(k.target)}" required></label>${mActions('Save target')}</form>`);
   }
   function simpleForm(kind) {
     if (kind === 'domain') openModal(`<form data-form="domain" class="mform"><h2>New domain</h2><label>Name<input name="name" required></label><div class="row2"><label>Type<select name="type">${opts(DOMAIN_TYPES)}</select></label><label>Community<select name="communityId">${opts(db.communities.map((c) => [c.id, c.name]))}</select></label></div>${mActions('Create')}</form>`);
@@ -3059,7 +3069,9 @@
     recordVersion(a, changes, op === 'approve');
     if (op === 'submit') {
       const pool = (a.reviewers && a.reviewers.length ? a.reviewers : [a.owner]).filter(Boolean);
-      const approver = pool.find((u) => u !== db.currentUser) || pool[0] || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
+      const roles = API.roles || {};  // never yourself: another reviewer, else a steward or admin, else anyone else (the server holds to the same rule)
+      const staff = db.users.find((u) => u.id !== db.currentUser && RANK[roles[u.id]] >= RANK.steward);
+      const approver = pool.find((u) => u !== db.currentUser && U(u)) || (staff && staff.id) || (db.users.find((u) => u.id !== db.currentUser) || me()).id;
       db.tasks.unshift({ id: uid('tk'), type: 'Approval', title: `Approve “${a.name}”`, assetId: a.id, assignee: approver, status: 'Open', createdAt: now(), createdBy: db.currentUser, note: `Review the ${a.type.toLowerCase()} and approve it for enterprise use.` });
       notify([approver], `${me().name} asked you to approve “${a.name}”`, '#/asset/' + a.id, 'approval');
     }
@@ -3175,8 +3187,13 @@
     if (v && v.startsWith('team:')) return 'Team: ' + teamName(v.slice(5));
     return (ASSIGNEE_RULES.find((x) => x[0] === v) || [0, v])[1];
   }
+  /* The shared activity feed says only that access changed on an asset: who asked, why and why it ended stay on the request itself,
+     which only the people involved can see. The server writes the same words, and rewrites older entries to them. */
+  const ACCESS_LOG = 'changed access on';
   const isAccessItem = (h) => !!h && !!h.requester && !h.type;
   const holderAsset = (h) => (isAccessItem(h) ? A(h.assetId) : h);
+  /* the purpose of an access request is read from the request (which approvers can see), not copied into the task */
+  const accessPurpose = (t) => { const x = t.accessId && (db.access || []).find((y) => y.id === t.accessId); return x && x.purpose ? `<div class="note"><b>Purpose:</b> ${esc(x.purpose)}</div>` : ''; };
   const holderOfTask = (t) => (t.accessId ? (db.access || []).find((x) => x.id === t.accessId) : A(t.assetId));
   /* an asset counts as sensitive here when it, or any column inside it, is classified PII or Sensitive */
   const sensitiveForRun = (a) => !!a && (sensitive(a) || descendants(a.id).some(sensitive));
@@ -3197,7 +3214,7 @@
     if (v.startsWith('team:') && T(v.slice(5))) return v.slice(5);
     return v === 'owner-team' && a.ownerTeam && T(a.ownerTeam) ? a.ownerTeam : null;
   }
-  function stepAssignees(step, a, acc) {
+  function stepAssignees(step, a, acc, submitter) {
     const v = step.assignee || 'owner';
     let list = [];
     if (v === 'reviewers') list = a.reviewers && a.reviewers.length ? a.reviewers : [a.owner];
@@ -3219,8 +3236,14 @@
       const fresh = who.filter((u) => u !== db.currentUser);  // and nobody signs off two steps of the same request when someone else can
       return fresh.length ? fresh : who;
     }
-    const others = list.filter((u) => u !== db.currentUser);  // nobody signs off their own request when someone else can
-    return others.length ? others : list.length ? list : [a.owner || db.currentUser];
+    const by = submitter || db.currentUser;  // the person who submitted: they don't sign off their own request when someone else can (the server holds to the same rule)
+    const others = list.filter((u) => u !== by), fresh = others.filter((u) => u !== db.currentUser);  // and, if possible, nobody signs off two steps
+    if (fresh.length) return fresh;
+    if (others.length) return others;
+    const roles = API.roles || {};  // nobody else on the route: the owner or steward, then any steward or admin, but never the submitter (the server holds to the same rule)
+    let who = [a.owner, a.steward].filter((u) => u && U(u) && u !== by).slice(0, 1);
+    if (!who.length) who = db.users.filter((u) => u.id !== by && RANK[roles[u.id]] >= RANK.steward).slice(0, 1).map((u) => u.id);
+    return who.length ? who : list.length ? list : [a.owner || db.currentUser];
   }
   function startWorkflow(h, wf, trigger) {
     h.workflow = { id: uid('run'), wf: wf.id, name: wf.name, trigger, step: 0, steps: JSON.parse(JSON.stringify(wf.steps)), onReject: wf.onReject || '', startedAt: now(), by: db.currentUser, history: [] };
@@ -3235,13 +3258,13 @@
       run.step++; step = run.steps[run.step];
     }
     if (!step) { run.step = run.steps.length - 1; finishRun(h, 'Approved'); return; }
-    const who = stepAssignees(step, a, acc), team = routeTeam(step, a);
+    const who = stepAssignees(step, a, acc, run.by), team = routeTeam(step, a);
     if (!who.length) { toast(`Nobody can approve “${step.name}” for ${a.name}. Ask a steward to set an owner.`); return; }
     const due = step.dueDays ? new Date(Date.now() + step.dueDays * 864e5).toISOString() : null;
     const all = step.mode === 'all' && who.length > 1 ? ' Everyone assigned must approve.' : '';
     who.forEach((u) => db.tasks.unshift(acc
       ? { id: uid('tk'), type: 'Access', title: `Access request: ${a.name} for ${uname(acc.requester)}`, assetId: a.id, accessId: acc.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
-        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `${step.name}, step ${run.step + 1} of ${run.steps.length}. ${acc.level} access ${durationText(acc)}. Purpose: ${acc.purpose}${all}` }
+        run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `${step.name}, step ${run.step + 1} of ${run.steps.length}. ${acc.level} access ${durationText(acc)}.${all}` }
       : { id: uid('tk'), type: 'Approval', title: `${step.name}: “${a.name}”`, assetId: a.id, assignee: u, status: 'Open', createdAt: now(), createdBy: run.by, dueAt: due,
         run: run.id, wfStep: run.step, wfName: run.name, ...(team ? { teamId: team } : {}), note: `Step ${run.step + 1} of ${run.steps.length} in ${run.name}${run.trigger === 'certification' ? ' (certification request)' : ''}.${all}` }));
     if (acc) notify(who, `${uname(acc.requester)} asked for access to “${a.name}”: your ${step.name.toLowerCase()} is needed`, `#/asset/${a.id}/access`, 'approval');
@@ -3257,10 +3280,10 @@
     run.history.push(Object.assign({ step: run.step, name: step.name, user: db.currentUser, at: now(), decision: approve ? 'Approved' : 'Rejected' }, t.assignee !== db.currentUser ? { onBehalfOf: t.assignee } : {}));
     const rest = open.filter((x) => x !== t);
     if (!approve) { closeTasks(rest, 'Not needed'); finishRun(h, 'Rejected'); return 'rejected'; }
-    if (step.mode === 'all' && rest.length) { log(a, 'approved a step of', `${step.name} (${run.name}), waiting on ${rest.map((x) => uname(x.assignee)).join(', ')}`); return 'waiting'; }
+    if (step.mode === 'all' && rest.length) { if (isAccessItem(h)) log(a, ACCESS_LOG); else log(a, 'approved a step of', `${step.name} (${run.name}), waiting on ${rest.map((x) => uname(x.assignee)).join(', ')}`); return 'waiting'; }
     closeTasks(rest, 'Not needed');
     if (run.step + 1 < run.steps.length) {
-      log(a, 'approved a step of', `${step.name} (${run.name})`);
+      if (isAccessItem(h)) log(a, ACCESS_LOG); else log(a, 'approved a step of', `${step.name} (${run.name})`);
       run.step++;
       openStep(h);
       return h.workflow ? 'next' : 'done';
@@ -3297,7 +3320,7 @@
     if (outcome === 'Approved') Object.assign(acc, { status: 'Approved', decidedAt: ts, decidedBy: db.currentUser, expiresAt: acc.durationDays ? new Date(Date.now() + acc.durationDays * 864e5).toISOString() : null });
     else if (outcome === 'Rejected') Object.assign(acc, { status: 'Denied', decidedAt: ts, decidedBy: db.currentUser });
     else Object.assign(acc, { status: 'Withdrawn', decidedAt: ts });
-    log(a, outcome === 'Approved' ? 'granted access to' : outcome === 'Rejected' ? 'denied access to' : 'withdrew a request for access to', `${uname(acc.requester)} · ${acc.level}`);
+    log(a, ACCESS_LOG);
     const href = `#/asset/${a.id}/access`;
     if (outcome === 'Approved') notify([acc.requester], `Your access to “${a.name}” was approved (${acc.level}${acc.expiresAt ? ', until ' + fmtDate(acc.expiresAt) : ''}). Your data team still has to set up the database permission.`, href, 'outcome');
     else if (outcome === 'Rejected') notify([acc.requester], `Your request for access to “${a.name}” was denied by ${me().name}`, href, 'outcome');
@@ -3509,7 +3532,7 @@
           if (!d || !(d.version >= 1) || !Array.isArray(d.assets)) throw new Error('bad');
           if (API.on) {
             if (!confirm(`Replace the shared workspace for everyone with “${t.files[0].name}”?`)) { t.value = ''; return; }
-            const w = migrate(d); api('POST', '/api/import', { workspace: w }).then(() => { location.hash = '#/home'; location.reload(); }).catch((er) => toast(er.message)); t.value = ''; return;
+            const w = migrate(d); api('POST', '/api/import', { workspace: w }).then((r) => { if (r && r.warnings && r.warnings.length) alert('Imported. These values in the file were not valid and were left out:\n\n' + r.warnings.join('\n')); location.hash = '#/home'; location.reload(); }).catch((er) => toast(er.message)); t.value = ''; return;
           }
           db = migrate(d); seedMetamodelLocal(db); applyMetamodel(); seedSnapshots(); save(); toast('Workspace imported'); go('#/home');
         } catch (err) { toast('That file is not a valid Cairn export'); }
@@ -3551,7 +3574,7 @@
   }
   function drawSuggest(hits, v) {
     sugIdx = -1;
-    sug.innerHTML = (hits.length ? hits.map((a) => `<a href="#/asset/${a.id}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot">${ic('cert')}</span>` : ''}<span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('') : '<div class="empty" style="padding:10px">No matching assets</div>')
+    sug.innerHTML = (hits.length ? hits.map((a) => `<a href="#/asset/${esc(a.id)}">${typeBadge(a.type)}<span class="ellipsis">${esc(a.name)}</span>${a.certified ? `<span class="cert-dot">${ic('cert')}</span>` : ''}<span class="sub">${esc((D(a.domainId) || {}).name || '')}</span></a>`).join('') : '<div class="empty" style="padding:10px">No matching assets</div>')
       + `<a href="#/catalog?q=${encodeURIComponent(v)}" style="color:var(--accent);font-weight:500">${ic('search')} See all results for “${esc(v)}”</a>`;
     sug.classList.remove('hidden');
   }

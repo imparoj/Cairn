@@ -79,11 +79,14 @@ class Bulk(unittest.TestCase):
 
     def test_remove_classifications(self):
         ids = self.make(2, classifications=['PII', 'Sensitive'])
-        st, r = self.bulk('tom', ids, {'classifications_remove': ['PII', 'Public']})
+        self.assertEqual(self.bulk('tom', ids, {'classifications_remove': ['PII', 'Public']})[0], 403, 'taking off PII needs a steward')
+        st, r = self.bulk('marcus', ids, {'classifications_remove': ['PII', 'Public']})
         self.assertEqual((st, r['updated']), (200, 2))
         self.assertEqual(self.get(ids[0])['classifications'], ['Sensitive'])
-        st, r = self.bulk('tom', ids, {'classifications_add': ['Sensitive'], 'classifications_remove': ['PII']})
+        st, r = self.bulk('marcus', ids, {'classifications_add': ['Sensitive'], 'classifications_remove': ['PII']})
         self.assertEqual(r['unchanged'], 2)
+        st, r = self.bulk('tom', ids, {'classifications_remove': ['Public']})  # other classifications stay with editors
+        self.assertEqual(st, 200)
 
     def test_clearing_values(self):
         ids = self.make(1, tier=1, steward='u3')
@@ -144,7 +147,7 @@ class Bulk(unittest.TestCase):
         self.assertEqual(self.sync('tom', {'assets': {'upsert': items}})[0], 200)
         created = time.time() - t0
         edited = [dict(a, owner='u2', tier=2, classifications=['PII'], ownerTeam='tm_fin') for a in items]
-        activity = {'id': uid('ev'), 'at': '2026-01-01T00:00:00Z', 'user': 'u4', 'assetId': None, 'assetName': '', 'verb': 'bulk updated', 'detail': '200 assets: owner'}
+        activity = {'id': uid('ev'), 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'user': 'u4', 'assetId': None, 'assetName': '', 'verb': 'bulk updated', 'detail': '200 assets: owner'}
         t0 = time.time()
         st, r = self.sync('tom', {'assets': {'upsert': edited}, 'activity': {'upsert': [activity]}})
         self.assertEqual((st, r['applied']), (200, 201))
