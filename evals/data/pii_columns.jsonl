@@ -4,16 +4,16 @@
 {"id": "pii-04", "asset": "staging.stg_customers.email_normalized", "labels": ["PII"], "note": "normalized email address"}
 {"id": "pii-05", "asset": "staging.stg_customers.full_name", "labels": ["PII"], "note": ""}
 {"id": "pii-06", "asset": "staging.stg_customers.date_of_birth", "labels": ["PII"], "note": ""}
-{"id": "pii-07", "asset": "analytics.dim_customer.email_hash", "labels": ["PII"], "note": "hashed email: still a stable personal identifier (judgement call)"}
-{"id": "pii-08", "asset": "crm.customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
-{"id": "pii-09", "asset": "staging.stg_customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
-{"id": "pii-10", "asset": "analytics.dim_customer.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
-{"id": "pii-11", "asset": "crm.orders.customer_id", "labels": ["PII"], "note": "ties an order to a person (judgement call)"}
-{"id": "pii-12", "asset": "staging.stg_orders.customer_id", "labels": ["PII"], "note": "ties an order to a person (judgement call)"}
-{"id": "pii-13", "asset": "campaign_responses.customer_id", "labels": ["PII"], "note": "ties a response to a person (judgement call)"}
-{"id": "pii-14", "asset": "analytics.dim_customer.customer_key", "labels": ["PII"], "note": "pseudonymous person key (judgement call)"}
-{"id": "pii-15", "asset": "marts.customer_value.customer_key", "labels": ["PII"], "note": "pseudonymous person key (judgement call)"}
-{"id": "pii-16", "asset": "crm.customers.marketing_opt_in", "labels": [], "note": "a flag about consent, not personal data itself"}
+{"id": "pii-07", "asset": "analytics.dim_customer.email_hash", "labels": ["PII"], "note": "hashed email: still a stable personal identifier (reviewed)"}
+{"id": "pii-08", "asset": "crm.customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number (reviewed)"}
+{"id": "pii-09", "asset": "staging.stg_customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number (reviewed)"}
+{"id": "pii-10", "asset": "analytics.dim_customer.customer_id", "labels": ["PII"], "note": "the customer’s own account number (reviewed)"}
+{"id": "pii-11", "asset": "crm.orders.customer_id", "labels": ["PII"], "note": "links an order to a person (reviewed)"}
+{"id": "pii-12", "asset": "staging.stg_orders.customer_id", "labels": ["PII"], "note": "links an order to a person (reviewed)"}
+{"id": "pii-13", "asset": "campaign_responses.customer_id", "labels": ["PII"], "note": "links a response to a person (reviewed)"}
+{"id": "pii-14", "asset": "analytics.dim_customer.customer_key", "labels": ["PII"], "note": "pseudonymous person key (reviewed)"}
+{"id": "pii-15", "asset": "marts.customer_value.customer_key", "labels": ["PII"], "note": "pseudonymous person key (reviewed)"}
+{"id": "pii-16", "asset": "crm.customers.marketing_opt_in", "labels": [], "note": "a consent flag; does not identify anyone by itself (reviewed)"}
 {"id": "pii-17", "asset": "campaigns.name", "labels": [], "note": "name of a campaign, not of a person"}
 {"id": "pii-18", "asset": "campaigns.channel", "labels": [], "note": ""}
 {"id": "pii-19", "asset": "campaigns.budget_usd", "labels": ["Financial"], "note": "money amount"}

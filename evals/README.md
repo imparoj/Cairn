@@ -25,6 +25,6 @@ python3 evals/run.py --batch --wait-min 90        # labels, descriptions and ter
 | glossary | `data/glossary_links.jsonl` | 10 | top-1 hit, precision, empty-answer rate | lexical match among the case's `candidates` (a proposal only at 0.34 or more) |
 | rules | `data/rules.jsonl` | 10 | expected-kind recall, valid-shape rate, forbidden-kind rate, `sql` never proposed | heuristic: unique and not null for 100% distinct, not null for 0% nulls, a pattern for email, freshness for a table with `loaded_at` |
 
-Asset references are names; a name that doesn't resolve stops the run. The PII labels are a first pass by hand (judgement calls are marked in `note`, for example pseudonymous customer keys); review them before trusting a score.
+Asset references are names; a name that doesn't resolve stops the run. The PII labels have been reviewed. The rule they follow: a column is PII if it identifies a person or links a row to one. That covers a customer's own ID, every customer_id or customer_key that points to a customer, and hashed emails. Flags and measures about a person (an opt-in flag, a lifetime value) are not PII by themselves. Reviewed borderline cases say so in `note`.
 
 **Cost of a full run**, roughly: about $0.05 for `pii` on Haiku; about $0.40 for `descriptions`, `glossary` and `rules` together on Sonnet; about half of that with `--batch`.
