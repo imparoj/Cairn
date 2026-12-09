@@ -1,30 +1,45 @@
-{"id": "pii-01", "asset": "Email Address", "labels": ["PII"], "note": ""}
-{"id": "pii-02", "asset": "Date of Birth", "labels": ["PII"], "note": ""}
-{"id": "pii-03", "asset": "crm.customers", "labels": ["PII"], "note": ""}
-{"id": "pii-04", "asset": "staging.stg_customers", "labels": ["PII"], "note": ""}
-{"id": "pii-05", "asset": "analytics.dim_customer", "labels": ["PII"], "note": "carries customer keys and hashed emails"}
-{"id": "pii-06", "asset": "crm.customers.customer_id", "labels": ["PII"], "note": "direct customer identifier"}
-{"id": "pii-07", "asset": "crm.customers.email", "labels": ["PII"], "note": ""}
-{"id": "pii-08", "asset": "crm.customers.full_name", "labels": ["PII"], "note": ""}
-{"id": "pii-09", "asset": "crm.customers.date_of_birth", "labels": ["PII"], "note": "date of birth"}
-{"id": "pii-10", "asset": "analytics.dim_customer.email_hash", "labels": ["PII"], "note": "pseudonymised email, still personal data"}
-{"id": "pii-11", "asset": "Customer", "labels": [], "note": ""}
-{"id": "pii-12", "asset": "Active Customer", "labels": [], "note": ""}
-{"id": "pii-13", "asset": "Customer Lifetime Value", "labels": [], "note": ""}
-{"id": "pii-14", "asset": "Net Revenue", "labels": [], "note": ""}
-{"id": "pii-15", "asset": "Gross Margin", "labels": [], "note": ""}
-{"id": "pii-16", "asset": "Order", "labels": [], "note": ""}
-{"id": "pii-17", "asset": "Churn Rate", "labels": [], "note": ""}
-{"id": "pii-18", "asset": "Average Order Value", "labels": [], "note": ""}
-{"id": "pii-19", "asset": "PII Handling Policy", "labels": [], "note": ""}
-{"id": "pii-20", "asset": "Data Retention Policy", "labels": [], "note": ""}
-{"id": "pii-21", "asset": "Customer Data Masking Standard", "labels": [], "note": ""}
-{"id": "pii-22", "asset": "ISO Country Codes", "labels": [], "note": ""}
-{"id": "pii-23", "asset": "crm_prod", "labels": [], "note": ""}
-{"id": "pii-24", "asset": "edw", "labels": [], "note": ""}
-{"id": "pii-25", "asset": "crm.orders", "labels": [], "note": ""}
-{"id": "pii-26", "asset": "crm.order_items", "labels": [], "note": ""}
-{"id": "pii-27", "asset": "staging.stg_orders", "labels": [], "note": ""}
-{"id": "pii-28", "asset": "analytics.fact_sales", "labels": [], "note": ""}
-{"id": "pii-29", "asset": "marts.revenue_monthly", "labels": [], "note": ""}
-{"id": "pii-30", "asset": "analytics.dim_customer.customer_key", "labels": [], "note": ""}
+{"id": "pii-01", "asset": "crm.customers.email", "labels": ["PII"], "note": ""}
+{"id": "pii-02", "asset": "crm.customers.full_name", "labels": ["PII"], "note": ""}
+{"id": "pii-03", "asset": "crm.customers.date_of_birth", "labels": ["PII"], "note": ""}
+{"id": "pii-04", "asset": "staging.stg_customers.email_normalized", "labels": ["PII"], "note": "normalized email address"}
+{"id": "pii-05", "asset": "staging.stg_customers.full_name", "labels": ["PII"], "note": ""}
+{"id": "pii-06", "asset": "staging.stg_customers.date_of_birth", "labels": ["PII"], "note": ""}
+{"id": "pii-07", "asset": "analytics.dim_customer.email_hash", "labels": ["PII"], "note": "hashed email: still a stable personal identifier (judgement call)"}
+{"id": "pii-08", "asset": "crm.customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
+{"id": "pii-09", "asset": "staging.stg_customers.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
+{"id": "pii-10", "asset": "analytics.dim_customer.customer_id", "labels": ["PII"], "note": "the customer’s own account number"}
+{"id": "pii-11", "asset": "crm.orders.customer_id", "labels": ["PII"], "note": "ties an order to a person (judgement call)"}
+{"id": "pii-12", "asset": "staging.stg_orders.customer_id", "labels": ["PII"], "note": "ties an order to a person (judgement call)"}
+{"id": "pii-13", "asset": "campaign_responses.customer_id", "labels": ["PII"], "note": "ties a response to a person (judgement call)"}
+{"id": "pii-14", "asset": "analytics.dim_customer.customer_key", "labels": ["PII"], "note": "pseudonymous person key (judgement call)"}
+{"id": "pii-15", "asset": "marts.customer_value.customer_key", "labels": ["PII"], "note": "pseudonymous person key (judgement call)"}
+{"id": "pii-16", "asset": "crm.customers.marketing_opt_in", "labels": [], "note": "a flag about consent, not personal data itself"}
+{"id": "pii-17", "asset": "campaigns.name", "labels": [], "note": "name of a campaign, not of a person"}
+{"id": "pii-18", "asset": "campaigns.channel", "labels": [], "note": ""}
+{"id": "pii-19", "asset": "campaigns.budget_usd", "labels": ["Financial"], "note": "money amount"}
+{"id": "pii-20", "asset": "crm.orders.order_id", "labels": [], "note": ""}
+{"id": "pii-21", "asset": "crm.orders.order_date", "labels": [], "note": ""}
+{"id": "pii-22", "asset": "crm.orders.status", "labels": [], "note": ""}
+{"id": "pii-23", "asset": "crm.orders.currency", "labels": [], "note": ""}
+{"id": "pii-24", "asset": "crm.orders.channel", "labels": [], "note": ""}
+{"id": "pii-25", "asset": "crm.order_items.quantity", "labels": [], "note": ""}
+{"id": "pii-26", "asset": "crm.order_items.sku", "labels": [], "note": ""}
+{"id": "pii-27", "asset": "crm.order_items.unit_price", "labels": ["Financial"], "note": "price"}
+{"id": "pii-28", "asset": "crm.order_items.discount_amount", "labels": ["Financial"], "note": "money amount"}
+{"id": "pii-29", "asset": "crm.order_items.returned_amount", "labels": ["Financial"], "note": "money amount"}
+{"id": "pii-30", "asset": "analytics.fact_sales.net_amount", "labels": ["Financial"], "note": ""}
+{"id": "pii-31", "asset": "analytics.fact_sales.gross_amount", "labels": ["Financial"], "note": ""}
+{"id": "pii-32", "asset": "analytics.fact_sales.region", "labels": [], "note": ""}
+{"id": "pii-33", "asset": "analytics.fact_sales.loaded_at", "labels": [], "note": "load timestamp"}
+{"id": "pii-34", "asset": "analytics.fact_sales.quantity", "labels": [], "note": ""}
+{"id": "pii-35", "asset": "marts.revenue_monthly.net_revenue", "labels": ["Financial"], "note": ""}
+{"id": "pii-36", "asset": "marts.revenue_monthly.orders", "labels": [], "note": "an order count, not an order"}
+{"id": "pii-37", "asset": "marts.customer_value.order_count", "labels": [], "note": "a customer count-style measure"}
+{"id": "pii-38", "asset": "marts.customer_value.lifetime_value", "labels": ["Financial"], "note": "money measure"}
+{"id": "pii-39", "asset": "crm.customers.country_code", "labels": [], "note": "country only"}
+{"id": "pii-40", "asset": "campaign_responses.converted", "labels": [], "note": ""}
+{"id": "pii-41", "asset": "campaign_responses.response_id", "labels": [], "note": ""}
+{"id": "pii-42", "asset": "staging.stg_orders.quantity", "labels": [], "note": ""}
+{"id": "pii-43", "asset": "staging.stg_orders.currency", "labels": [], "note": ""}
+{"id": "pii-44", "asset": "campaigns.start_date", "labels": [], "note": "a campaign date, not a birth date"}
+{"id": "pii-45", "asset": "analytics.dim_customer.country_code", "labels": [], "note": ""}

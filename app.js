@@ -658,6 +658,7 @@
   }
   let lastPath = '';
   function render() {
+    clearTimeout(AIR.timer);
     const { parts, q } = parseHash();
     const r = parts[0] || 'home';
     let html;
@@ -691,7 +692,8 @@
     if (r === 'glossary') renderGloss();
     if (r === 'sources') loadSources();
     if (r === 'settings' && API.on) loadSettingsExtras();
-    if (r === 'suggestions' && API.on) { suggLoad(); aiLoadCount(); }
+    if (r === 'suggestions' && API.on) { suggLoad(); aiLoadCount(); aiJobsLoad(); }
+    if (r === 'asset' && API.on && can('editor')) aiLoadAssetNotice(parts[1]);
     if (r === 'ask' || r === 'home') autoAsk(q);
     applyGates($('#main'));
     document.querySelectorAll('.lin-wrap').forEach((w) => {
@@ -876,6 +878,7 @@
     return `
     <div class="crumbs"><a href="#/domains">Domains</a> / ${c ? esc(c.name) + ' / ' : ''}${d ? `<a href="#/catalog?domain=${esc(d.id)}">${esc(d.name)}</a>` : ''}${p ? ` / <a href="#/asset/${esc(p.id)}">${esc(p.name)}</a>` : ''}</div>
     ${activeAnnouncements(a.id).map((n) => `<div class="ann-banner k-${esc(n.kind.toLowerCase())}">${ic('megaphone')}<div class="grow"><b>${esc(n.title)}</b> — ${esc(n.body)} <span class="faint small">(${esc(uname(n.by))}, until ${fmtDate(n.end + 'T12:00:00')})</span></div><button class="xbtn" data-act="del-ann" data-id="${esc(n.id)}" title="Remove announcement">×</button></div>`).join('')}
+    ${aiAssetNotice(a)}
     ${a.live && (a.live.anomalies || []).length ? `<div class="notice anomaly"><div class="grow"><b>Anomaly in the latest scan:</b> ${a.live.anomalies.map(esc).join('; ')}.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
     ${a.live && (a.live.detected || []).length && !sensitive(a) ? `<div class="notice detect"><div class="grow"><b>Looks like personal data:</b> ${esc(a.live.detected[0].type.toLowerCase())}s in ${esc(a.live.detected[0].share)}% of sampled values, but it isn’t classified.</div><button class="btn sm primary" data-act="apply-cls" data-id="${esc(a.id)}" data-cls="${esc(a.live.detected[0].suggest)}">Classify as ${a.live.detected[0].suggest}</button></div>` : ''}
     ${a.workflow ? workflowPanel(a) : a.status === 'Under Review' && openTask ? `<div class="notice"><div class="grow">Awaiting approval from ${esc(uname(openTask.assignee))}${(a.reviewers || []).length > 1 ? ` (reviewers: ${a.reviewers.map(uname).map(esc).join(', ')})` : ''}.</div>${canDecide(openTask) ? `<button class="btn sm" data-act="wf" data-id="${esc(a.id)}" data-op="reject">Reject</button><button class="btn sm primary" data-act="wf" data-id="${esc(a.id)}" data-op="approve">Approve</button>` : '<span class="small">Only reviewers can decide.</span>'}</div>` : ''}
@@ -890,6 +893,7 @@
           <button data-act="announce" data-id="${esc(a.id)}">Post announcement</button>
           <button data-act="report-issue" data-id="${esc(a.id)}">Report incident</button>
           <button data-act="suggest" data-id="${esc(a.id)}">Suggest a description change</button>
+          ${aiSuggestMenu(a)}
           ${a.type === 'Table' ? `<button data-act="edit-contract" data-id="${esc(a.id)}">${a.contract ? 'Edit data contract' : 'Create data contract'}</button>` : ''}
           ${a.status === 'Accepted' ? (!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '' : `<button data-act="request-cert" data-id="${esc(a.id)}">Request certification</button>`) : `<button data-act="certify" data-id="${esc(a.id)}">${a.certified ? 'Revoke certification' : 'Certify asset'}</button>`) : ''}
           <button data-act="add-to-product" data-id="${esc(a.id)}">Add to data product</button>
@@ -1471,7 +1475,7 @@
 
   /* ---- start-up ---- */
   async function boot() {
-    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS, TEAM_FORMS, ACCESS_FORMS, BULK_FORMS, AI_FORMS);
+    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS, TEAM_FORMS, ACCESS_FORMS, BULK_FORMS, AI_FORMS, AIR_FORMS);
     let me = null;
     try {
       const r = await fetch('/api/me', { credentials: 'same-origin' });
@@ -1580,6 +1584,8 @@
     'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
     'team-new': 'steward', 'team-edit': 'steward', 'team-del': 'steward', 'team-lead-toggle': 'steward', 'bulk-do': 'editor', 'bulk-toggle': 'editor', 'bulk-page': 'editor', 'bulk-all': 'editor', 'bulk-undo': 'editor',
     'sugg-accept': 'editor', 'sugg-reject': 'editor', 'sugg-edit': 'editor', 'sugg-bulk-accept': 'editor', 'sugg-bulk-reject': 'editor', 'sugg-toggle': 'editor', 'sugg-page': 'editor',
+    'ai-suggest': 'editor', 'sugg-feature': 'editor', 'ai-run-open': 'steward', 'ai-run-estimate': 'steward', 'ai-run-start': 'steward', 'ai-run-scope': 'steward',
+    'ai-job-cancel': 'steward', 'ai-job-poll': 'admin',
     'ai-save': 'admin', 'ai-test': 'admin', 'ai-egress': 'admin',
     'slack-add': 'admin', 'slack-edit': 'admin', 'slack-test': 'admin', 'slack-del': 'admin', 'slack-active': 'admin', 'mail-preview': 'admin',
   };
@@ -2812,9 +2818,11 @@
   /* ---------------- AI: suggestions inbox and Settings → AI ---------------- */
   // Claude never writes to the catalog. What it proposes lands in the suggestions inbox, and a person accepts it: the change is then
   // applied in their name, with their permissions (the server checks it exactly like a manual edit). Settings → AI is for admins.
-  const AIS = { pending: 0, capped: false, status: 'pending', asset: '', key: '', list: [], total: 0, sel: new Set(), loading: false, settings: null };
+  const AIS = { pending: 0, capped: false, status: 'pending', asset: '', feature: '', key: '', list: [], total: 0, sel: new Set(), loading: false, settings: null };
   const SUGG_STATUSES = [['pending', 'Pending'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['superseded', 'Set aside']];
-  const SUGG_FIELD = { description: 'Description', classifications: 'Classification', represents: 'Business term' };
+  const SUGG_FIELD = { description: 'Description', classifications: 'Classification', represents: 'Business term', rule: 'Quality rule' };
+  const SUGG_FEATURES = [['', 'All'], ['classify', 'Labels'], ['describe', 'Descriptions'], ['glossary', 'Term links'], ['rules', 'Rule ideas'], ['dev', 'Test']];
+  const AI_MODEL_NAMES = { 'claude-opus-5-5': 'Claude Opus 5.5', 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5' };  // mirrors ai.MODELS on the server
   const SUGG_BULK_MAX = 100;
   const AI_MODES = [['auto', 'Auto: use Claude only if ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set on the server'],
     ['on', 'On: use any credential the server finds, including an ant auth login profile'], ['off', 'Off: never call Claude']];
@@ -2834,17 +2842,17 @@
     const asset = AIS.asset ? A(AIS.asset) : null;
     const chip = ([k, l]) => `<a href="#/suggestions?status=${k}${AIS.asset ? '&asset=' + encodeURIComponent(AIS.asset) : ''}" data-act="sugg-status" data-status="${k}" class="${k === AIS.status ? 'on' : ''}">${l}${k === 'pending' && AIS.pending ? ` (${AIS.capped ? '500+' : AIS.pending})` : ''}</a>`;
     return `<div class="page-head"><div><h1>AI suggestions</h1><p class="sub">Changes Claude proposed. Nothing changes until someone accepts it, and accepting applies it in your name, with your permissions.</p></div>
-      <div class="actions"><div class="seg">${SUGG_STATUSES.map(chip).join('')}</div></div></div>
+      <div class="actions"><select class="inp sm" aria-label="Filter by kind" data-act-change="sugg-feature">${opts(SUGG_FEATURES, AIS.feature)}</select>${aiRunButton()}<div class="seg">${SUGG_STATUSES.map(chip).join('')}</div></div></div>
       ${AIS.asset ? `<div class="notice small"><div class="grow">Showing suggestions for <b>${esc(asset ? asset.name : AIS.asset)}</b> · <a href="#/suggestions?status=${AIS.status}">Show all</a></div></div>` : ''}
-      <div id="suggBody">${AIS.key === `${AIS.status}|${AIS.asset}` ? suggBodyHtml() : '<div class="empty">Loading…</div>'}</div>`;
+      <div id="suggBody">${AIS.key === `${AIS.status}|${AIS.asset}|${AIS.feature}` ? suggBodyHtml() : '<div class="empty">Loading…</div>'}</div>${aiJobsCardHtml()}`;
   }
   function suggLoad() {
     if (!API.on || !can('editor')) return Promise.resolve();
-    const key = `${AIS.status}|${AIS.asset}`;
+    const key = `${AIS.status}|${AIS.asset}|${AIS.feature}`;
     AIS.loading = true;
-    return api('GET', `/api/suggestions?status=${AIS.status}&limit=200${AIS.asset ? '&asset=' + encodeURIComponent(AIS.asset) : ''}`).then((r) => {
+    return api('GET', `/api/suggestions?status=${AIS.status}&limit=200${AIS.asset ? '&asset=' + encodeURIComponent(AIS.asset) : ''}${AIS.feature ? '&feature=' + encodeURIComponent(AIS.feature) : ''}`).then((r) => {
       AIS.loading = false;
-      if (key !== `${AIS.status}|${AIS.asset}`) return;
+      if (key !== `${AIS.status}|${AIS.asset}|${AIS.feature}`) return;
       AIS.key = key; AIS.list = r.suggestions; AIS.total = r.total;
       const ids = new Set(AIS.list.map((s) => s.id));
       AIS.sel.forEach((id) => { if (!ids.has(id)) AIS.sel.delete(id); });
@@ -2863,6 +2871,10 @@
       if (!t) return `<span class="faint">${which === 'current' ? 'No description' : ''}</span>`;
       return t.length > 220 ? `<details class="sugg-more"><summary>${esc(t.slice(0, 200))}… <span class="linkish">more</span></summary>${esc(t)}</details>` : esc(t);
     }
+    if (s.field === 'rule') {
+      if (which === 'proposed') return `${esc(s.proposed.name)} <code class="sugg-rule">${esc(s.ruleSummary || '')}</code>`;
+      return (s.current || []).map((r) => esc(r.name)).join(', ') || '<span class="faint">No rules yet</span>';
+    }
     if (s.field === 'classifications') {
       if (which === 'proposed') return `<span class="chip ${esc(s.proposed)}">+ ${esc(s.proposed)}</span>`;
       return (s.current || []).map((c) => `<span class="chip ${esc(c)}">${esc(c)}</span>`).join(' ') || '<span class="faint">None yet</span>';
@@ -2873,7 +2885,7 @@
   function suggRowHtml(s) {
     const pending = s.status === 'pending', a = A(s.assetId);
     const asset = a ? alink(a) : `<span>${esc(s.assetName || s.assetId)}</span>`;
-    const model = s.model === 'dev' ? '<span class="pill grey">Test suggestion</span>' : `<span class="pill info">${esc(s.model)}</span>`;
+    const model = s.model === 'dev' ? '<span class="pill grey">Test suggestion</span>' : `<span class="pill info">${esc(AI_MODEL_NAMES[s.model] || 'Claude')}</span>`;
     const conf = s.confidence != null ? `<span class="faint small">${Math.round(s.confidence * 100)}% sure</span>` : '';
     const acts = !pending ? `<span class="faint small">${suggWho(s)}</span>`
       : s.stale ? `<button class="btn sm" data-act="sugg-accept" data-id="${esc(s.id)}">Dismiss</button>`
@@ -2906,10 +2918,29 @@
     const s = AIS.list.find((x) => x.id === id); if (!s) return;
     let field;
     if (s.field === 'description') field = `<label>Description<textarea name="value" rows="6" maxlength="5000">${esc(s.proposed)}</textarea></label>`;
+    else if (s.field === 'rule') field = suggRuleFields(s);
     else if (s.field === 'classifications') field = `<label>Classification<select name="value">${opts(CLASSIFICATIONS, s.proposed)}</select></label>`;
     else field = `<label>Business term<select name="value">${opts(db.assets.filter((x) => isBiz(x) && x.id !== s.assetId).sort(byName).map((x) => [x.id, x.name]), s.proposed)}</select></label>`;
     openModal(`<form data-form="sugg-edit" data-id="${esc(id)}" class="mform"><h2>Edit, then accept</h2>
       <p class="faint small">${esc(s.assetName || '')} · ${esc(SUGG_FIELD[s.field] || s.field)}. Your version is applied in your name.</p>${field}${mActions('Accept')}</form>`);
+  }
+  function suggRuleFields(s) {
+    const p = s.proposed, c = p.check || {}, k = c.kind, inp = (n, l, v, extra) => `<label>${l}<input name="${n}" value="${esc(v == null ? '' : v)}" ${extra || ''}></label>`;
+    const kind = { regex: inp('pattern', 'Pattern', c.pattern, 'maxlength="200"'), range: inp('min', 'Minimum', c.min) + inp('max', 'Maximum', c.max),
+      allowed: `<label>Allowed values (one per line)<textarea name="values" rows="4">${esc(String(c.values || '').split(', ').join('\n'))}</textarea></label>`,
+      freshness: inp('hours', 'Newest load at most this many hours old', c.hours, 'type="number" min="1" max="8760" step="any"') + (s.assetType === 'Table' ? inp('column', 'Load-time column (optional)', c.column) : ''),
+      row_count: inp('min_rows', 'Minimum rows', c.min, 'type="number" min="1" step="1"') }[k] || '';
+    return `${inp('name', 'Name', p.name, 'maxlength="120"')}<label>Dimension<select name="dimension">${opts(DIMENSIONS, p.dimension)}</select></label>
+      ${inp('threshold', 'Pass threshold (%)', p.threshold, 'type="number" min="50" max="100" step="any"')}<p class="faint small">Check: ${esc(String(k).replace('_', ' '))}</p>${kind}<input type="hidden" name="kind" value="${esc(k)}">`;
+  }
+  function suggRuleValue(f) {
+    const g = (n) => (f[n] ? f[n].value.trim() : ''), kind = g('kind'), chk = { kind };
+    if (kind === 'regex') chk.pattern = g('pattern');
+    else if (kind === 'range') { if (g('min')) chk.min = g('min'); if (g('max')) chk.max = g('max'); }
+    else if (kind === 'allowed') chk.values = g('values').split('\n').map((x) => x.trim()).filter(Boolean);
+    else if (kind === 'freshness') { chk.hours = Number(g('hours')); if (g('column')) chk.column = g('column'); }
+    else if (kind === 'row_count') chk.min_rows = Number(g('min_rows'));
+    return { name: g('name'), dimension: g('dimension'), threshold: Number(g('threshold')), check: chk };
   }
   function suggDecide(decisions) {
     return api('POST', '/api/suggestions/decide', { decisions }).then((r) => {
@@ -2918,6 +2949,7 @@
       const bits = [];
       if (r.accepted) bits.push(`Accepted ${r.accepted}`);
       if (r.rejected) bits.push(`Rejected ${r.rejected}`);
+      if (r.accepted && r.results.some((x) => x.result === 'accepted' && AIS.list.some((s) => s.id === x.id && s.field === 'rule'))) bits.push('Rule added. Run checks to evaluate it');
       if (r.stale) bits.push(`${r.stale} had changed since and ${r.stale === 1 ? 'was' : 'were'} set aside`);
       const one = r.results.length === 1 ? r.results[0] : null;
       if (r.denied) bits.push(one && one.error ? one.error : `${r.denied} you can’t apply`);
@@ -2949,12 +2981,12 @@
       <div id="aiForm">
       <label class="small"><b>Use Claude</b><select class="inp" id="aiMode" ${lk.enabled ? 'disabled' : ''}>${opts(AI_MODES, s.enabled)}</select></label>${lk.enabled ? `<div class="faint small">Turned off on the server (<code>${esc(lk.enabled)}</code>)</div>` : ''}
       <h4 style="margin-top:14px">What Claude may see</h4>
-      <label class="chk"><input type="radio" name="aiEgress" value="metadata" data-act-change="ai-egress" ${s.egress === 'metadata' ? 'checked' : ''} ${lk.egress ? 'disabled' : ''}> Catalog metadata only (recommended): names, types, descriptions, classifications, lineage and profile percentages</label>
-      <label class="chk"><input type="radio" name="aiEgress" value="metadata+samples" data-act-change="ai-egress" ${s.egress === 'metadata+samples' ? 'checked' : ''} ${lk.egress ? 'disabled' : ''}> Metadata and a few sample values. Never for columns classified PII or Sensitive, inside such a table, or detected as personal data.</label>${lockNote(lk.egress)}
+      <div class="radios"><label class="chk"><input type="radio" name="aiEgress" value="metadata" data-act-change="ai-egress" ${s.egress === 'metadata' ? 'checked' : ''} ${lk.egress ? 'disabled' : ''}> Catalog metadata only (recommended): names, types, descriptions, classifications, lineage and profile percentages</label>
+      <label class="chk"><input type="radio" name="aiEgress" value="metadata+samples" data-act-change="ai-egress" ${s.egress === 'metadata+samples' ? 'checked' : ''} ${lk.egress ? 'disabled' : ''}> Metadata and a few sample values. Never for columns classified PII or Sensitive, inside such a table, or detected as personal data.</label></div>${lockNote(lk.egress)}
       <h4 style="margin-top:14px">Monthly budget (USD)</h4>
       <input class="inp" id="aiCap" type="number" min="0" step="1" value="${esc(s.monthlyCapUsd)}" style="width:120px"> <span class="faint small">0 means no calls. Each person is limited to ${r.userLimitPerHour || 'unlimited'} calls an hour.</span>${lk.monthlyCapUsd ? `<div class="faint small">Lowered on the server (<code>${esc(lk.monthlyCapUsd)}</code>): the budget in force is ${aiMoney(r.effective.monthlyCapUsd)}</div>` : ''}
-      <div class="small" style="margin-top:6px">${aiMoney(u.spentUsd)} of ${aiMoney(u.capUsd)} this month · ${fmtNum(u.calls)} call${u.calls === 1 ? '' : 's'}</div>
-      <h4 style="margin-top:14px">Features</h4>${feat}
+      <div class="small" style="margin-top:6px">${aiMoney(u.spentUsd)} of ${aiMoney(u.capUsd)} this month${u.jobsReservedUsd ? ` · ${aiMoney(u.jobsReservedUsd)} held for running bulk runs` : ''} · ${fmtNum(u.calls)} call${u.calls === 1 ? '' : 's'}</div>
+      <h4 style="margin-top:14px">Features</h4>${feat}<div class="faint small" style="margin-top:6px">Bulk runs use the Message Batches API at half price. Results are kept by Anthropic for 29 days.</div>
       <div class="row" style="margin-top:12px;gap:8px"><button class="btn primary" data-act="ai-save">Save</button><button class="btn" data-act="ai-test">Test connection</button></div></div>
       <h4 style="margin-top:16px">Recent calls</h4><div id="aiCalls">${aiCallsHtml(calls || [])}</div>`;
   }
@@ -3014,11 +3046,138 @@
   };
   const AI_FORMS = {
     'sugg-edit'(f) {
-      const v = f.value.value;
+      const s = AIS.list.find((x) => x.id === f.dataset.id);
+      const v = s && s.field === 'rule' ? suggRuleValue(f) : f.value.value;
       closeModal();
       suggDecide([{ id: f.dataset.id, action: 'accept', value: v }]);
     },
   };
+
+  /* ---------------- AI: Suggest on one asset, and bulk runs ---------------- */
+  // Claude's proposals always land in the suggestions inbox. Suggest asks about one asset and waits for the answer. A bulk run
+  // (stewards and up) is sent in the background at half price and tracked here until it finishes. See 76-ai.js for the inbox.
+  const AIR = { jobs: [], timer: null, est: null, estKey: '' };
+  const AIR_FEATURE_BUTTON = {
+    describe: ['Draft a description with Claude', ['Table', 'Column']],
+    classify: ['Suggest data classes with Claude', ['Table', 'Column']],
+    glossary: ['Suggest business terms with Claude', ['Table', 'Column', 'Report']],
+    rules: ['Suggest quality rules with Claude', ['Table', 'Column']],
+  };
+  const AIR_JOB_PILL = { running: 'info', canceling: 'info', collecting: 'info', submitting: 'info', done: 'ok', canceled: 'grey', lost: 'bad', failed: 'bad' };
+  const aiCanFeature = (f) => !!(API.on && can('editor') && API.me && API.me.ai && API.me.ai.features && API.me.ai.features[f]);
+  const aiMoney2 = (x) => '$' + Number(x || 0).toFixed(Number(x || 0) >= 1 || !x ? 2 : 4);
+
+  function aiSuggestMenu(a) {
+    return Object.keys(AIR_FEATURE_BUTTON).filter((f) => aiCanFeature(f) && AIR_FEATURE_BUTTON[f][1].includes(a.type) && (f !== 'rules' || a.source))
+      .map((f) => `<button data-act="ai-suggest" data-feature="${f}" data-id="${esc(a.id)}">${esc(AIR_FEATURE_BUTTON[f][0])}</button>`).join('');
+  }
+  function aiSuggest(el) {
+    const id = el.dataset.id, feature = el.dataset.feature;
+    el.disabled = true;
+    toast('Asking Claude…');
+    api('POST', '/api/ai/suggest', { assetId: id, feature }).then((r) => {
+      el.disabled = false;
+      if (r.ok && r.created && r.created.length) {
+        const t = $('#toast'), n = r.created.length;
+        t.innerHTML = `Claude suggested ${n} change${n === 1 ? '' : 's'} · <a href="#/suggestions?asset=${encodeURIComponent(id)}">Review</a>`;
+        t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 6000);
+        aiLoadAssetNotice(id); aiLoadCount();
+      } else toast(r.note || 'Claude had nothing to add.');
+    }).catch((e) => { el.disabled = false; toast(e.message); });
+  }
+  const aiAssetNotice = () => '<div id="aiAssetNotice"></div>';
+  function aiLoadAssetNotice(id) {
+    if (!API.on || !can('editor')) return;
+    api('GET', `/api/suggestions?asset=${encodeURIComponent(id)}&limit=1`).then((r) => {
+      const el = $('#aiAssetNotice'); if (!el) return;
+      el.innerHTML = r.total > 0 ? `<div class="notice small"><div class="grow">${r.total} AI suggestion${r.total === 1 ? '' : 's'} waiting for this asset · <a href="#/suggestions?asset=${encodeURIComponent(id)}">Review</a></div></div>` : '';
+    }).catch(() => {});
+  }
+
+  /* ---- bulk runs ---- */
+  function aiRunButton() {
+    return API.on && can('steward') && API.me && API.me.ai && API.me.ai.bulk ? '<button class="btn" data-act="ai-run-open">Run on many assets…</button>' : '';
+  }
+  function aiRunForm() {
+    const feats = ['classify', 'describe', 'glossary'].filter(aiCanFeature);
+    if (!feats.length) { toast('No bulk-capable AI feature is turned on'); return; }
+    AIR.est = null; AIR.estKey = '';
+    openModal(`<form data-form="ai-run" class="mform"><h2>Run Claude on many assets</h2>
+      <p class="faint small">Runs in the background at half price, usually within an hour. Everything it proposes goes to the inbox for review.</p>
+      <label>What to suggest<select name="feature" data-act-change="ai-run-scope">${opts(feats.map((f) => [f, AIR_FEATURE_BUTTON[f][0].replace(' with Claude', '')]), feats[0])}</select></label>
+      <div class="radios"><label class="chk"><input type="radio" name="scope" value="all" checked data-act-change="ai-run-scope"> Everything</label>
+        <label class="chk"><input type="radio" name="scope" value="domain" data-act-change="ai-run-scope"> A domain <select name="domain" data-act-change="ai-run-scope">${opts(db.domains.map((d) => [d.id, d.name]), '')}</select></label>
+        <label class="chk"><input type="radio" name="scope" value="connection" data-act-change="ai-run-scope"> A source <select name="connection" data-act-change="ai-run-scope"><option value="">Loading…</option></select></label></div>
+      <div id="aiRunResult" class="small" style="margin:8px 0">Press Estimate to see what this would cost.</div>
+      <div class="m-actions"><button type="button" class="btn" data-act="close-modal">Cancel</button><button type="button" class="btn" data-act="ai-run-estimate">Estimate</button><button class="btn primary" data-act="ai-run-start" id="aiRunStart" disabled>Start</button></div></form>`);
+    api('GET', '/api/connections').then((r) => {
+      const s = $('#modalCard select[name=connection]'); if (s) s.innerHTML = opts((r.connections || []).map((c) => [c.id, c.name]), '');
+    }).catch(() => {});
+  }
+  function aiRunChoice() {
+    const f = $('#modalCard form'); if (!f) return null;
+    const fd = new FormData(f), kind = fd.get('scope');
+    const scope = kind === 'domain' ? { domain: fd.get('domain') } : kind === 'connection' ? { connection: fd.get('connection') } : {};
+    return { feature: fd.get('feature'), scope };
+  }
+  function aiRunEstimate() {
+    const ch = aiRunChoice(); if (!ch) return;
+    const out = $('#aiRunResult'); out.textContent = 'Estimating…';
+    api('POST', '/api/ai/jobs', Object.assign({ dryRun: true }, ch)).then((r) => {
+      if (!r.ok) { out.textContent = r.note || 'Nothing to do'; return; }
+      AIR.est = r; AIR.estKey = JSON.stringify(ch);
+      out.textContent = `About ${fmtNum(r.items)} assets in ${fmtNum(r.requests)} requests. At most ${aiMoney2(r.estimateUsd)} (you have ${aiMoney2(r.remainingUsd)} left this month). Runs in the background at half price, usually within an hour.`;
+      const b = $('#aiRunStart'); if (b) b.disabled = false;
+    }).catch((e) => { out.textContent = e.message; });
+  }
+  function aiRunScopeChanged() {
+    AIR.est = null; AIR.estKey = '';
+    const b = $('#aiRunStart'); if (b) b.disabled = true;
+  }
+  function aiRunStart() {
+    const ch = aiRunChoice();
+    if (!ch || !AIR.est || AIR.estKey !== JSON.stringify(ch)) { toast('Estimate this choice first'); return; }
+    api('POST', '/api/ai/jobs', ch).then((r) => {
+      if (!r.ok) { toast(r.note || 'The run did not start'); return; }
+      closeModal(); toast('Bulk run started'); aiJobsLoad();
+    }).catch((e) => toast(e.message));
+  }
+  function aiJobRowHtml(j) {
+    const c = j.counts || {}, fin = (c.succeeded || 0) + (c.errored || 0) + (c.expired || 0) + (c.canceled || 0);
+    const open = ['submitting', 'running', 'canceling', 'collecting'].includes(j.status);
+    return `<div class="row"><div class="grow" style="min-width:0"><div class="small"><b>${esc(j.featureLabel)}</b> · ${esc(uname(j.createdBy))} · ${ago(j.createdAt)} ${pill(j.status, AIR_JOB_PILL[j.status] || 'grey')}</div>
+      <div class="faint small">${fin} of ${j.requests} requests · ${aiMoney2(j.costUsd)}${open && j.reservedUsd ? ` · up to ${aiMoney2(j.reservedUsd)} held` : ''} · ${j.suggestions} suggestion${j.suggestions === 1 ? '' : 's'} made${j.invalid ? `, ${j.invalid} dropped` : ''}${j.note ? ' · ' + esc(j.note) : ''}</div></div>
+      ${j.canCancel ? `<button class="btn sm" data-act="ai-job-cancel" data-id="${esc(j.id)}">Cancel</button>` : ''}${open && can('admin') ? `<button class="btn sm" data-act="ai-job-poll" data-id="${esc(j.id)}">Check now</button>` : ''}</div>`;
+  }
+  function aiJobsCardHtml() {
+    if (!(API.on && can('steward'))) return '';
+    return `<section class="card" id="aiJobsCard" style="margin-top:16px"><div class="card-h"><h2>Bulk runs</h2><span class="faint small">Half price, in the background</span></div><div id="aiJobs">${aiJobsBody()}</div></section>`;
+  }
+  const aiJobsBody = () => (AIR.jobs.length ? AIR.jobs.map(aiJobRowHtml).join('') : empty('No bulk runs yet.'));
+  function aiJobsLoad() {
+    clearTimeout(AIR.timer);
+    if (!API.on || !can('steward') || (parseHash().parts[0] || '') !== 'suggestions') return Promise.resolve();
+    return api('GET', '/api/ai/jobs?limit=10').then((r) => {
+      const before = Object.fromEntries(AIR.jobs.map((j) => [j.id, j.suggestions]));
+      AIR.jobs = r.jobs;
+      const el = $('#aiJobs'); if (el) { el.innerHTML = aiJobsBody(); applyGates(el); }
+      if (AIR.jobs.some((j) => before[j.id] !== undefined && before[j.id] !== j.suggestions)) { suggLoad(); aiLoadCount(); }
+      if (AIR.jobs.some((j) => ['submitting', 'running', 'canceling', 'collecting'].includes(j.status))) AIR.timer = setTimeout(aiJobsLoad, 30000);
+    }).catch(() => {});
+  }
+  const AIR_ACTIONS = {
+    'ai-suggest': aiSuggest,
+    'ai-run-open': aiRunForm,
+    'ai-run-estimate': aiRunEstimate,
+    'ai-run-start': aiRunStart,
+    'ai-job-cancel': (el) => { if (!confirm('Cancel this bulk run? Results that already finished are kept.')) return; api('POST', `/api/ai/jobs/${encodeURIComponent(el.dataset.id)}/cancel`, {}).then(() => { toast('Canceling…'); aiJobsLoad(); }).catch((e) => toast(e.message)); },
+    'ai-job-poll': (el) => api('POST', `/api/ai/jobs/${encodeURIComponent(el.dataset.id)}/poll`, {}).then(() => aiJobsLoad()).catch((e) => toast(e.message)),
+  };
+  const AIR_CHANGE_ACTIONS = {
+    'sugg-feature': (t) => { AIS.feature = t.value; AIS.key = ''; suggLoad(); },
+    'ai-run-scope': aiRunScopeChanged,
+  };
+  const AIR_FORMS = { 'ai-run'() { aiRunStart(); } };
 
   /* ---------------- forms ---------------- */
   function suggestDomain(type) {
@@ -3690,6 +3849,7 @@
     ...ACCESS_ACTIONS,
     ...BULK_ACTIONS,
     ...AI_ACTIONS,
+    ...AIR_ACTIONS,
   };
   const CHANGE_ACTIONS = {
     reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
@@ -3706,6 +3866,7 @@
     ...TEAM_CHANGE_ACTIONS,
     ...BULK_CHANGE_ACTIONS,
     ...AI_CHANGE_ACTIONS,
+    ...AIR_CHANGE_ACTIONS,
   };
 
   document.addEventListener('click', (e) => {

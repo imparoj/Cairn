@@ -18,6 +18,7 @@
     return `
     <div class="crumbs"><a href="#/domains">Domains</a> / ${c ? esc(c.name) + ' / ' : ''}${d ? `<a href="#/catalog?domain=${esc(d.id)}">${esc(d.name)}</a>` : ''}${p ? ` / <a href="#/asset/${esc(p.id)}">${esc(p.name)}</a>` : ''}</div>
     ${activeAnnouncements(a.id).map((n) => `<div class="ann-banner k-${esc(n.kind.toLowerCase())}">${ic('megaphone')}<div class="grow"><b>${esc(n.title)}</b> — ${esc(n.body)} <span class="faint small">(${esc(uname(n.by))}, until ${fmtDate(n.end + 'T12:00:00')})</span></div><button class="xbtn" data-act="del-ann" data-id="${esc(n.id)}" title="Remove announcement">×</button></div>`).join('')}
+    ${aiAssetNotice(a)}
     ${a.live && (a.live.anomalies || []).length ? `<div class="notice anomaly"><div class="grow"><b>Anomaly in the latest scan:</b> ${a.live.anomalies.map(esc).join('; ')}.</div><a class="btn sm" href="#/quality?tab=incidents">See incidents</a></div>` : ''}
     ${a.live && (a.live.detected || []).length && !sensitive(a) ? `<div class="notice detect"><div class="grow"><b>Looks like personal data:</b> ${esc(a.live.detected[0].type.toLowerCase())}s in ${esc(a.live.detected[0].share)}% of sampled values, but it isn’t classified.</div><button class="btn sm primary" data-act="apply-cls" data-id="${esc(a.id)}" data-cls="${esc(a.live.detected[0].suggest)}">Classify as ${a.live.detected[0].suggest}</button></div>` : ''}
     ${a.workflow ? workflowPanel(a) : a.status === 'Under Review' && openTask ? `<div class="notice"><div class="grow">Awaiting approval from ${esc(uname(openTask.assignee))}${(a.reviewers || []).length > 1 ? ` (reviewers: ${a.reviewers.map(uname).map(esc).join(', ')})` : ''}.</div>${canDecide(openTask) ? `<button class="btn sm" data-act="wf" data-id="${esc(a.id)}" data-op="reject">Reject</button><button class="btn sm primary" data-act="wf" data-id="${esc(a.id)}" data-op="approve">Approve</button>` : '<span class="small">Only reviewers can decide.</span>'}</div>` : ''}
@@ -32,6 +33,7 @@
           <button data-act="announce" data-id="${esc(a.id)}">Post announcement</button>
           <button data-act="report-issue" data-id="${esc(a.id)}">Report incident</button>
           <button data-act="suggest" data-id="${esc(a.id)}">Suggest a description change</button>
+          ${aiSuggestMenu(a)}
           ${a.type === 'Table' ? `<button data-act="edit-contract" data-id="${esc(a.id)}">${a.contract ? 'Edit data contract' : 'Create data contract'}</button>` : ''}
           ${a.status === 'Accepted' ? (!a.certified && findWorkflow(a, 'certification') ? (a.workflow ? '' : `<button data-act="request-cert" data-id="${esc(a.id)}">Request certification</button>`) : `<button data-act="certify" data-id="${esc(a.id)}">${a.certified ? 'Revoke certification' : 'Certify asset'}</button>`) : ''}
           <button data-act="add-to-product" data-id="${esc(a.id)}">Add to data product</button>

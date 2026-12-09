@@ -36,6 +36,7 @@ Open http://localhost:8765 and sign in as `priya@harbor.example` with the passwo
 **Govern together**
 - **Workflows:** multi-step approval and certification, with assignees and due dates per step, on a data model you can extend with your own asset types, details and relation types.
 - **Teams and access requests:** teams own assets and receive approval steps; access requests go through a workflow, expire on their own and can be provisioned by script.
+- **AI suggestions:** Claude can propose data class labels, descriptions, business term links and quality rules (never applied until a person accepts), for one asset or in a bulk run at half price; see [docs/FEATURES.md](docs/FEATURES.md#ai-suggestions).
 - **Bulk editing:** change owner, steward, team, tier, classifications or status on many assets at once, with undo.
 - **Email and Slack alerts:** each person chooses immediate or daily email; admins route incidents, reviews and other events to Slack channels.
 - **Sign-in and audit:** four roles, single sign-on (OpenID Connect), HTTPS, an audit log and a REST API with personal tokens.

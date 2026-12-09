@@ -1,0 +1,10 @@
+{"id": "rule-01", "asset": "crm.customers.email", "expectKinds": ["regex"], "forbidKinds": ["row_count"]}
+{"id": "rule-02", "asset": "crm.customers.customer_id", "expectKinds": ["unique", "not_null"], "forbidKinds": ["row_count"]}
+{"id": "rule-03", "asset": "crm.orders.order_id", "expectKinds": ["unique"], "forbidKinds": ["row_count"]}
+{"id": "rule-04", "asset": "analytics.fact_sales.sales_line_id", "expectKinds": ["unique"], "forbidKinds": ["row_count"]}
+{"id": "rule-05", "asset": "analytics.fact_sales", "expectKinds": ["freshness"], "forbidKinds": ["unique", "regex"]}
+{"id": "rule-06", "asset": "marts.revenue_monthly", "expectKinds": ["freshness"], "forbidKinds": ["unique", "regex"]}
+{"id": "rule-07", "asset": "crm.orders.order_date", "expectKinds": ["range"], "forbidKinds": ["row_count"]}
+{"id": "rule-08", "asset": "staging.stg_orders.order_line_id", "expectKinds": ["unique"], "forbidKinds": ["row_count"]}
+{"id": "rule-09", "asset": "analytics.fact_sales.net_amount", "expectKinds": ["not_null"], "forbidKinds": ["row_count"]}
+{"id": "rule-10", "asset": "crm.orders.status", "expectKinds": ["allowed"], "forbidKinds": ["row_count"]}

@@ -42,11 +42,17 @@ These sit under `/api`, not `/api/v1`, and accept the same bearer token (a token
 | Method and path | What it does | Role |
 |---|---|---|
 | `GET /api/ai/settings` | `{settings, effective, locks, models, features, status, usage, userLimitPerHour}`. `settings.enabled` is `auto`, `on` or `off`. | Admin |
-| `POST /api/ai/settings` | A partial patch: `enabled`, `egress` (`metadata` or `metadata+samples`), `monthlyCapUsd` (0 to 100000), `features: {ask: {enabled, model}}`. Returns the settings body; 400 for an invalid value. | Admin |
+| `POST /api/ai/settings` | A partial patch: `enabled`, `egress` (`metadata` or `metadata+samples`), `monthlyCapUsd` (0 to 100000), `features: {ask\|classify\|describe\|glossary\|rules: {enabled, model}}`. Returns the settings body; 400 for an invalid value. | Admin |
 | `GET /api/ai/calls?limit=100&before=<id>` | `{calls, usage}`, newest first | Admin |
 | `POST /api/ai/test` | Makes one tiny request: `{ok, outcome, model, note, costUsd}` | Admin |
-| `GET /api/suggestions?status=pending&asset=&limit=50&offset=0` | `{total, offset, limit, suggestions}`. `status`: `pending`, `accepted`, `rejected`, `superseded` or `all`. | Editor |
-| `GET /api/suggestions/count` | `{pending, capped}`; viewers get 0 | Any |
+| `GET /api/suggestions?status=pending&asset=&feature=&limit=50&offset=0` | `{total, offset, limit, suggestions}`. `status`: `pending`, `accepted`, `rejected`, `superseded` or `all`. `feature`: `classify`, `describe`, `glossary`, `rules`, `ask`, `test` or `dev`. A rule suggestion has `field: "rule"`, `proposed: {name, dimension, threshold, check}` and a plain-text `ruleSummary`. | Editor |
+| `GET /api/suggestions/count?feature=` | `{pending, capped}`; viewers get 0 | Any |
+| `POST /api/ai/suggest` | Body `{"assetId", "feature": "classify"\|"describe"\|"glossary"\|"rules"}`. One synchronous call. `200 {ok, outcome, model, costUsd, created: [suggestion…], invalid, note}`; when not made, `{ok: false, outcome, note}` with `outcome` such as `disabled`, `feature_disabled`, `unavailable`, `rate_limited`, `cap_reached`, `refused` or `invalid_output`. 400 for a feature that doesn't fit the asset (rules need a scanned asset), 404, 409 if the same asset and feature is already being worked on. `created` holds only what the caller may see. | Editor |
+| `POST /api/ai/jobs` | Body `{"feature": "classify"\|"describe"\|"glossary", "scope": {} \| {"domain": id} \| {"connection": id} \| {"assetIds": [id, …≤2000]}, "dryRun"?: bool}`. A dry run returns `{ok, dryRun, items, requests, estimateUsd, remainingUsd, skipped, model, samples}` and changes nothing. A start returns `202 {ok, job}`. Refusals are `200 {ok: false, outcome, note}` (`disabled`, `feature_disabled`, `unavailable`, `rate_limited`, `jobs_per_day`, `already_running`, `nothing_to_do`, `too_many_items`, `cap_reached`, `batch_error`). `rules` can't be run in bulk (400). | Steward |
+| `GET /api/ai/jobs?limit=20` | `{jobs}`, newest first. A job has `id, feature, featureLabel, model, status, createdAt, createdBy, scope, items, requests, counts, reservedUsd, costUsd, suggestions, invalid, expiresAt, endedAt, note, canCancel`. `status`: `submitting`, `running`, `canceling`, `collecting`, `done`, `failed`, `canceled` or `lost`. | Steward |
+| `GET /api/ai/jobs/{id}` | `{job}`; 404 | Steward |
+| `POST /api/ai/jobs/{id}/cancel` | `{job}`. The person who started it, or an admin; 409 if it isn't in progress. | Steward |
+| `POST /api/ai/jobs/{id}/poll` | Checks with Anthropic now; `{job}` | Admin |
 | `POST /api/suggestions/decide` | Body `{"decisions": [{"id", "action": "accept"\|"reject", "value"?, "reason"?}]}` (1 to 100). Returns a `results` entry per item (`accepted`, `unchanged`, `rejected`, `stale`, `denied`, `not_found`, `already_decided`, `invalid`) and the counts. Accepting applies the change as the caller and is checked like a manual edit. | Editor |
 | `POST /api/suggestions/dev` | Creates a test suggestion `{assetId, field, proposed, rationale?, confidence?}`; 404 unless the server has `CAIRN_AI_DEV=1`. Always stored with model `dev`. | Admin |
 

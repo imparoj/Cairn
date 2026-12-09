@@ -114,7 +114,8 @@ class Wrapper(Base):
         self.assertEqual(kw['betas'], [ai.FALLBACK_BETA])
         self.assertEqual(kw['fallbacks'], 'default')
         self.assertEqual(kw['output_config'], {'effort': 'low'})
-        self.assertTrue(kw['system'].endswith(ai.GUARD))
+        self.assertTrue(kw['system'][0]['text'].endswith(ai.GUARD))  # system is a list of blocks since Phase 1 (cache_control sits on the last one)
+        self.assertEqual(kw['system'][-1]['cache_control'], {'type': 'ephemeral'})
         self.assertNotIn('thinking', kw)
         self.assertNotIn('tool_choice', kw)
 
@@ -239,7 +240,24 @@ class Budget(Base):
         u = FakeUsage(1000, 500)
         self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u), 0.007)
         u = FakeUsage(1000, 500, cache_read_input_tokens=1000, cache_creation_input_tokens=1000)
-        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u), 0.007 + 0.0002 + 0.0025)
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u), 0.007 + 0.0001 + 0.0025)  # Sonnet cache reads are 0.05x input
+
+    def test_haiku_cache_read_price(self):
+        self.assertAlmostEqual(ai.cost_usd('claude-haiku-5-5', FakeUsage(0, 0, cache_read_input_tokens=1_000_000)), 0.01)
+        self.assertAlmostEqual(ai.cost_usd('claude-opus-5-5', FakeUsage(0, 0, cache_read_input_tokens=1_000_000)), 0.20)
+
+    def test_batch_cost_is_half_including_cache(self):
+        u = FakeUsage(1000, 500, cache_read_input_tokens=1000, cache_creation_input_tokens=1000)
+        full = ai.cost_usd('claude-sonnet-5-5', u)
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u, batch=True), full / 2)
+
+    def test_one_hour_cache_writes_cost_double(self):
+        u = FakeUsage(0, 0, cache_creation_input_tokens=1_000_000)
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u), 2.5)
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u, ttl='1h'), 4.0)
+        split = FakeUsage(0, 0, cache_creation_input_tokens=2_000_000, cache_5m=1_000_000, cache_1h=1_000_000)  # the API's own breakdown wins
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', split), 2.5 + 4.0)
+        self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', split, batch=True, ttl='1h'), (2.5 + 4.0) / 2)
 
     def test_unknown_served_model_is_costed_at_the_requested_model(self):
         with fake_ai(FakeResponse('x', model='claude-mystery-9', usage=FakeUsage(100, 50))):
@@ -528,7 +546,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(r['usage']['capUsd'], 12.5)
         self.assertEqual(r['userLimitPerHour'], 60)
         self.assertEqual([m['id'] for m in r['models']], list(ai.MODELS))
-        self.assertEqual([f['id'] for f in r['features']], ['ask'])
+        self.assertEqual([f['id'] for f in r['features']], ['ask', 'classify', 'describe', 'glossary', 'rules'])
         self.assertFalse(r['status']['available'])
         st, a = admin.call('GET', '/api/audit?limit=100')
         self.assertTrue([e for e in a['audit'] if e['action'] == 'ai.settings'])

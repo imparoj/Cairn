@@ -35,6 +35,7 @@
   }
   let lastPath = '';
   function render() {
+    clearTimeout(AIR.timer);
     const { parts, q } = parseHash();
     const r = parts[0] || 'home';
     let html;
@@ -68,7 +69,8 @@
     if (r === 'glossary') renderGloss();
     if (r === 'sources') loadSources();
     if (r === 'settings' && API.on) loadSettingsExtras();
-    if (r === 'suggestions' && API.on) { suggLoad(); aiLoadCount(); }
+    if (r === 'suggestions' && API.on) { suggLoad(); aiLoadCount(); aiJobsLoad(); }
+    if (r === 'asset' && API.on && can('editor')) aiLoadAssetNotice(parts[1]);
     if (r === 'ask' || r === 'home') autoAsk(q);
     applyGates($('#main'));
     document.querySelectorAll('.lin-wrap').forEach((w) => {

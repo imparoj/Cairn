@@ -1,6 +1,6 @@
   /* ---- start-up ---- */
   async function boot() {
-    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS, TEAM_FORMS, ACCESS_FORMS, BULK_FORMS, AI_FORMS);
+    Object.assign(FORMS, SERVER_FORMS, ALERT_FORMS, MODEL_FORMS, TEAM_FORMS, ACCESS_FORMS, BULK_FORMS, AI_FORMS, AIR_FORMS);
     let me = null;
     try {
       const r = await fetch('/api/me', { credentials: 'same-origin' });

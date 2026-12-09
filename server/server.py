@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
 import access  # noqa: E402
 import ai  # noqa: E402
+import ai_features  # noqa: E402
+import ai_jobs  # noqa: E402
 import alerts  # noqa: E402
 import api_v1  # noqa: E402
 import assistant  # noqa: E402
@@ -925,6 +927,10 @@ def scheduler_loop():
             access.tick(store)
         except Exception:
             traceback.print_exc()
+        try:
+            ai_jobs.tick(store)
+        except Exception:
+            traceback.print_exc()
         alert_service.tick()
         try:
             if not store.seeded():
@@ -1379,6 +1385,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if p == '/api/tokens' or p.startswith('/api/tokens/'):
             return self.api_tokens(verb, p, a, data)
+        if p == '/api/ai/suggest':
+            code, body = ai_features.handle_suggest(store, permission_error, a, verb, data or {})
+            return self.send(code, body)
+        if p == '/api/ai/jobs' or p.startswith('/api/ai/jobs/'):
+            code, body = ai_jobs.handle(store, permission_error, a, verb, [x for x in p.split('/') if x][3:], q, data or {})
+            return self.send(code, body)
         if p == '/api/ai' or p.startswith('/api/ai/'):
             code, body = ai.handle(store, a, verb, [x for x in p.split('/') if x][2:], q, data or {})
             return self.send(code, body)
@@ -1459,7 +1471,8 @@ class Handler(BaseHTTPRequestHandler):
                 ensure_metamodel()
                 ensure_teams_and_access()
                 rev = store.rev()
-                suggestions.supersede_all_pending(store, 'the workspace was replaced')
+                ai_jobs.cancel_all(store, 'the workspace was replaced')  # first: from here on, no batch result makes a suggestion
+                suggestions.supersede_all_pending(store, 'the workspace was replaced')  # then clear any made in the meantime
                 store.audit(a['email'], 'workspace.import', '', f'{len(ws["assets"])} assets')
                 return self.send(200, {'ok': True, 'rev': rev, 'warnings': warnings[:20]})
             self.safety_backup('pre-reset', a)
@@ -1470,7 +1483,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('DELETE FROM search')
                     c.execute("DELETE FROM meta WHERE k IN ('rev','seq')")
                 access.reset_flags(store)
-            suggestions.supersede_all_pending(store, 'the workspace was replaced')
+            ai_jobs.cancel_all(store, 'the workspace was replaced')  # first: from here on, no batch result makes a suggestion
+            suggestions.supersede_all_pending(store, 'the workspace was replaced')  # then clear any made in the meantime
             store.audit(a['email'], 'workspace.reset')
             return self.send(200, {'ok': True, 'empty': True})
         if verb == 'GET' and p == '/api/search':
@@ -1920,6 +1934,9 @@ def main():
     if build.build():
         print('Rebuilt app.js from src/')
     store = Store(os.path.join(DATA_DIR, 'cairn.db'))
+    n_lost = ai_jobs.recover(store)
+    if n_lost:
+        print(f'Marked {n_lost} interrupted AI bulk run(s) as lost')
     alert_service = alerts.Alerts(store, DATA_DIR, args.port)
     if DEMO:
         ensure_demo_accounts()

@@ -9,6 +9,14 @@ import build
 
 
 class Build(unittest.TestCase):
+    def test_dimensions_constant_matches_the_app(self):
+        import re
+        import suggestions
+        with open(os.path.join(helpers.ROOT, 'src', '10-constants.js'), encoding='utf-8') as fh:
+            js = fh.read()
+        m = re.search(r'const DIMENSIONS = \[(.*?)\];', js)
+        self.assertEqual(tuple(re.findall(r"'([^']+)'", m.group(1))), suggestions.DIMENSIONS)
+
     def test_app_js_matches_sources(self):
         with open(build.OUT, encoding='utf-8') as fh:
             self.assertEqual(fh.read(), build.render(), 'app.js is out of date: run python3 tools/build.py')

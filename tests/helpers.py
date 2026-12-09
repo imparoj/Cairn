@@ -10,9 +10,11 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'server'))
@@ -162,9 +164,12 @@ class AuthenticationError(APIStatusError):
 
 
 class FakeUsage:
-    def __init__(self, input_tokens=100, output_tokens=50, cache_read_input_tokens=0, cache_creation_input_tokens=0):
+    def __init__(self, input_tokens=100, output_tokens=50, cache_read_input_tokens=0, cache_creation_input_tokens=0, cache_5m=None, cache_1h=None):
         self.input_tokens, self.output_tokens = input_tokens, output_tokens
         self.cache_read_input_tokens, self.cache_creation_input_tokens = cache_read_input_tokens, cache_creation_input_tokens
+        # the per-TTL breakdown the API reports; None (the default) means the response had none
+        self.cache_creation = None if cache_5m is None and cache_1h is None else types.SimpleNamespace(
+            ephemeral_5m_input_tokens=cache_5m or 0, ephemeral_1h_input_tokens=cache_1h or 0)
 
 
 class FakeBlock:
@@ -178,9 +183,69 @@ class FakeResponse:
         self.stop_reason, self.model, self.usage = stop_reason, model, usage or FakeUsage()
 
 
+def json_answer(obj, **kw):
+    """A response whose text is the JSON of `obj`, as a structured-output call returns it."""
+    return FakeResponse(text=json.dumps(obj), **kw)
+
+
+class FakeBatch:
+    def __init__(self, id, requests):
+        self.id, self.requests = id, list(requests)
+        self.processing_status = 'in_progress'
+        self.request_counts = types.SimpleNamespace(processing=len(self.requests), succeeded=0, errored=0, canceled=0, expired=0)
+        self.expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        self.ended_at = None
+        self.results_list = []
+
+
+class FakeBatchResult:
+    def __init__(self, custom_id, type, message=None, error_type=None):
+        self.custom_id = custom_id
+        self.result = types.SimpleNamespace(type=type, message=message, error=types.SimpleNamespace(type=error_type) if error_type else None)
+
+
+class FakeBatches:
+    """client.messages.batches. create() records the requests and returns a FakeBatch 'in_progress'. Tests call
+    fake.end_batch(id, answer=callable(params) -> FakeResponse | 'errored' | 'expired' | 'canceled') to end it; results() then
+    yields one FakeBatchResult per request in reverse order (results come in any order)."""
+
+    def __init__(self, owner):
+        self.owner, self.batches, self._n = owner, {}, 0
+
+    def create(self, requests):
+        self.owner.batch_calls.append(('create', requests))
+        if self.owner.create_raises:
+            raise self.owner.create_raises
+        self._n += 1
+        b = FakeBatch(f'msgbatch_{self._n:04d}', requests)
+        self.batches[b.id] = b
+        return b
+
+    def retrieve(self, batch_id):
+        self.owner.batch_calls.append(('retrieve', batch_id))
+        if self.owner.retrieve_raises:
+            raise self.owner.retrieve_raises
+        return self.batches[batch_id]
+
+    def results(self, batch_id):
+        self.owner.batch_calls.append(('results', batch_id))
+        if self.owner.results_raises:
+            raise self.owner.results_raises
+        return iter(list(reversed(self.batches[batch_id].results_list)))
+
+    def cancel(self, batch_id):
+        self.owner.batch_calls.append(('cancel', batch_id))
+        b = self.batches[batch_id]
+        if b.processing_status == 'in_progress':
+            b.processing_status = 'canceling'
+        return b
+
+
 class _Messages:
     def __init__(self, owner, beta):
         self.owner, self.beta = owner, beta
+        if not beta:
+            self.batches = FakeBatches(owner)
 
     def create(self, **kw):
         return self.owner._answer(dict(kw, beta=self.beta))
@@ -198,8 +263,39 @@ class FakeAnthropic:
     def __init__(self, script=None, delay=0.0):
         self.script = list(script) if isinstance(script, (list, tuple)) else [script if script is not None else FakeResponse()]
         self.delay, self.calls, self._n, self._lock = delay, [], 0, threading.Lock()
+        self.batch_calls = []  # ('create' | 'retrieve' | 'results' | 'cancel', argument) in order
+        self.create_raises = self.retrieve_raises = self.results_raises = None
         self.messages = _Messages(self, False)
         self.beta = _Beta(self)
+
+    def end_batch(self, batch_id, answer=None, answered=None):
+        """Finish a batch. `answer` is a callable taking a request's params and returning a FakeResponse, or one of the words 'errored',
+        'expired', 'canceled'; it may also be a FakeResponse. `answered` limits how many requests (from the first) get it; the rest come back
+        'canceled' (after a cancel) or 'expired'."""
+        b = self.messages.batches.batches[batch_id]
+        was_canceling = b.processing_status == 'canceling'
+        out, counts = [], dict(processing=0, succeeded=0, errored=0, canceled=0, expired=0)
+        for i, rq in enumerate(b.requests):
+            cid = rq['custom_id']
+            res = answer
+            if answered is not None and i >= answered:
+                res = 'canceled' if was_canceling else 'expired'
+            if res is None:
+                res = 'canceled' if was_canceling else FakeResponse()
+            if callable(res) and not isinstance(res, FakeResponse):
+                res = res(rq['params'])
+            if isinstance(res, str):
+                kind = {'errored': 'errored', 'expired': 'expired', 'canceled': 'canceled'}[res]
+                out.append(FakeBatchResult(cid, kind, error_type='overloaded_error' if kind == 'errored' else None))
+                counts[kind] += 1
+            else:
+                out.append(FakeBatchResult(cid, 'succeeded', message=res))
+                counts['succeeded'] += 1
+        b.results_list = out
+        b.request_counts = types.SimpleNamespace(**counts)
+        b.processing_status = 'ended'
+        b.ended_at = datetime.now(timezone.utc)
+        return b
 
     def _answer(self, kw):
         with self._lock:
@@ -226,6 +322,24 @@ def fake_ai(script=None, delay=0.0):
     finally:
         ai._set_client_for_tests(None)
         ai._reset_for_tests()
+
+
+def sent_text(fake):
+    """json.dumps of every request sent through the fake, sync and batch, for egress assertions."""
+    parts = [kw for kw in fake.calls]
+    for name, arg in fake.batch_calls:
+        if name == 'create':
+            parts.extend(arg)
+    return json.dumps(parts, default=str, ensure_ascii=False)
+
+
+def run_ticks(store, n=1):
+    """ai_jobs.tick with every open job's last_polled_at forced old, so the poll interval never gets in the way."""
+    import ai_jobs
+    for _ in range(n):
+        with store.db() as c:
+            c.execute("UPDATE ai_jobs SET last_polled_at=NULL WHERE status IN ('running','canceling','collecting')")
+        ai_jobs.tick(store)
 
 
 def temp_store():

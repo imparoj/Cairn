@@ -22,19 +22,32 @@ from store import ROLE_LABEL, ROLES, RateLimiter, now
 
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 MODELS = {  # USD per million tokens
-    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'in': 4.00, 'out': 20.00},
-    'claude-sonnet-5-5': {'label': 'Claude Sonnet 5.5', 'in': 2.00, 'out': 10.00},
-    'claude-haiku-5-5': {'label': 'Claude Haiku 5.5', 'in': 0.10, 'out': 0.50, 'max_prompt_tokens': 100_000},
+    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'in': 4.00, 'out': 20.00, 'cache_read': 0.20},
+    'claude-sonnet-5-5': {'label': 'Claude Sonnet 5.5', 'in': 2.00, 'out': 10.00, 'cache_read': 0.10},
+    'claude-haiku-5-5': {'label': 'Claude Haiku 5.5', 'in': 0.10, 'out': 0.50, 'cache_read': 0.01, 'max_prompt_tokens': 100_000},
 }
-CACHE_READ_FACTOR, CACHE_WRITE_FACTOR = 0.1, 1.25
+CACHE_WRITE_5M, CACHE_WRITE_1H = 1.25, 2.0
+BATCH_FACTOR = 0.5  # a batch costs half of the standard price on every token, cache reads and writes included
 FEATURES = {
-    'ask': {'label': 'Ask Cairn answers', 'model': 'claude-opus-5-5', 'effort': 'low', 'max_tokens': 2000, 'fallbacks': True, 'configurable': True},
+    'ask': {'label': 'Ask Cairn answers', 'model': 'claude-opus-5-5', 'effort': 'low', 'max_tokens': 2000, 'fallbacks': True,
+            'configurable': True, 'default_on': True},
+    'classify': {'label': 'Personal and sensitive data labels', 'model': 'claude-haiku-5-5', 'effort': 'low', 'max_tokens': 6000,
+                 'fallbacks': False, 'configurable': True, 'default_on': True, 'bulk': True},
+    'describe': {'label': 'Description drafts', 'model': 'claude-sonnet-5-5', 'effort': 'low', 'max_tokens': 1500, 'fallbacks': True,
+                 'configurable': True, 'default_on': True, 'bulk': True},
+    'glossary': {'label': 'Business term links', 'model': 'claude-sonnet-5-5', 'effort': 'low', 'max_tokens': 1500, 'fallbacks': True,
+                 'configurable': True, 'default_on': True, 'bulk': True},
+    'rules': {'label': 'Quality rule ideas', 'model': 'claude-sonnet-5-5', 'effort': 'low', 'max_tokens': 2500, 'fallbacks': True,
+              'configurable': True, 'default_on': False, 'bulk': False},
     'test': {'label': 'Connection test', 'model': 'claude-haiku-5-5', 'effort': None, 'max_tokens': 16, 'fallbacks': False, 'configurable': False},
 }
+PHASE1_FEATURES = ('classify', 'describe', 'glossary', 'rules')
+OPEN_JOB_STATES = ('submitting', 'running', 'canceling', 'collecting')
 # "auto" keeps today's behaviour: Claude is used only when ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set in the environment.
 # "on" lets the SDK use its whole credential chain (including an `ant auth login` profile). "off" never calls.
 MODES = ('auto', 'on', 'off')
-DEFAULTS = {'enabled': 'auto', 'egress': 'metadata', 'monthlyCapUsd': 25.0, 'features': {'ask': {'enabled': True, 'model': 'claude-opus-5-5'}}}
+DEFAULTS = {'enabled': 'auto', 'egress': 'metadata', 'monthlyCapUsd': 25.0,
+            'features': {k: {'enabled': v['default_on'], 'model': v['model']} for k, v in FEATURES.items() if v['configurable']}}
 EGRESS = ('metadata', 'metadata+samples')
 RECHECK_SECONDS = 300
 SAMPLE_MAX_VALUES, SAMPLE_MAX_CHARS = 10, 64
@@ -262,13 +275,39 @@ def _availability(store):
     return status()
 
 
+def _env_int(name, default, lo, hi):
+    """An integer from the environment, clamped to lo..hi. A value that isn't a whole number falls back to the default with one warning."""
+    raw = os.environ.get(name)
+    if raw in (None, ''):
+        return default
+    try:
+        return max(lo, min(hi, int(raw)))
+    except ValueError:
+        _warn_once(name + ':' + raw, f'Cairn: ignoring {name}={raw!r} (it must be a whole number)')
+        return default
+
+
+def poll_seconds():
+    return _env_int('CAIRN_AI_POLL_SECONDS', 60, 15, 3600)
+
+
+def jobs_per_day():
+    return _env_int('CAIRN_AI_JOBS_PER_DAY', 5, 0, 10 ** 6)
+
+
+def max_items():
+    return _env_int('CAIRN_AI_JOB_MAX_ITEMS', 2000, 1, 20000)
+
+
 def public_status(store):
     """What every signed-in person's /api/me says about AI."""
     eff = effective(store)
     ok = _availability(store)['available']
     ask = ok and eff['features']['ask']['enabled']
     model = eff['features']['ask']['model']
-    return {'enabled': bool(ok), 'ask': bool(ask), 'askModel': model}
+    return {'enabled': bool(ok), 'ask': bool(ask), 'askModel': model,
+            'features': {f: bool(ok and eff['features'][f]['enabled']) for f in PHASE1_FEATURES},
+            'bulk': bool(ok and jobs_per_day() > 0)}
 
 
 # ------------------------------------------------------------------ cost and spend
@@ -279,42 +318,80 @@ def _month_bounds(month=None):
     return f'{y:04d}-{m:02d}', f'{y:04d}-{m:02d}-01T00:00:00.000Z', f'{ny:04d}-{nm:02d}-01T00:00:00.000Z'
 
 
-def _spend(store, month=None):
+def _spend_c(c, month=None):
     label, start, end = _month_bounds(month)
-    with store.db() as c:
-        r = c.execute('SELECT COALESCE(SUM(cost_usd),0), COUNT(*) FROM ai_calls WHERE at >= ? AND at < ?', (start, end)).fetchone()
+    r = c.execute('SELECT COALESCE(SUM(cost_usd),0), COUNT(*) FROM ai_calls WHERE at >= ? AND at < ?', (start, end)).fetchone()
     return label, float(r[0]), int(r[1])
+
+
+def _spend(store, month=None):
+    with store.db() as c:
+        return _spend_c(c, month)
 
 
 def _month_spend(store):
     return _spend(store)[1]
 
 
+def _pending_job_usd(c):
+    """Worst-case cost of every request still waiting in an open bulk run. This is the reservation that survives a restart."""
+    return float(c.execute('''SELECT COALESCE(SUM(r.est_usd), 0) FROM ai_job_requests r JOIN ai_jobs j ON j.id = r.job_id
+                        WHERE r.state = 'pending' AND j.status IN (?,?,?,?)''', OPEN_JOB_STATES).fetchone()[0])
+
+
+_PENDING_SQL = '''SELECT COALESCE(SUM(r.est_usd), 0) FROM ai_job_requests r JOIN ai_jobs j ON j.id = r.job_id
+                  WHERE r.state = 'pending' AND j.status IN (?,?,?,?)'''
+
+
+def _committed_usd(c):
+    """(spent this month, held by open bulk runs), read in ONE statement so both come from the same snapshot. Settling a batch result
+    moves money from the second figure to the first in one commit; two separate SELECTs could see it in neither and undercount."""
+    _label, start, end = _month_bounds()
+    r = c.execute(f'''SELECT (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls WHERE at >= ? AND at < ?), ({_PENDING_SQL})''',
+                  (start, end) + OPEN_JOB_STATES).fetchone()
+    return float(r[0]), float(r[1])
+
+
 def month_usage(store, month=None):
-    label, spent, calls = _spend(store, month)
     cap = effective(store)['monthlyCapUsd']
     with _SPEND_LOCK:
         reserved = sum(_RESERVED.values())
+    with store.db() as c:
+        label, spent, calls = _spend_c(c, month)
+        pend = _pending_job_usd(c)
     return {'month': label, 'spentUsd': round(spent, 6), 'calls': calls, 'capUsd': cap, 'remainingUsd': round(max(0.0, cap - spent), 6),
-            'reservedUsd': round(reserved, 6)}
+            'reservedUsd': round(reserved, 6), 'jobsReservedUsd': round(pend, 6)}
 
 
-def cost_usd(model, u):
+def cost_usd(model, u, *, batch=False, ttl='5m'):
+    """Real cost from a usage object. Cache writes are split by TTL when usage.cache_creation has the breakdown
+    (ephemeral_5m_input_tokens / ephemeral_1h_input_tokens); otherwise every write is priced at `ttl`'s rate."""
     p = MODELS[model]
     g = lambda k: int(getattr(u, k, 0) or 0)
-    return round((g('input_tokens') * p['in'] + g('cache_read_input_tokens') * p['in'] * CACHE_READ_FACTOR
-                  + g('cache_creation_input_tokens') * p['in'] * CACHE_WRITE_FACTOR + g('output_tokens') * p['out']) / 1e6, 6)
+    writes = g('cache_creation_input_tokens')
+    cc = getattr(u, 'cache_creation', None)
+    w5, w1 = (int(getattr(cc, 'ephemeral_5m_input_tokens', 0) or 0), int(getattr(cc, 'ephemeral_1h_input_tokens', 0) or 0)) \
+        if cc is not None and (getattr(cc, 'ephemeral_5m_input_tokens', None) is not None or getattr(cc, 'ephemeral_1h_input_tokens', None) is not None) \
+        else ((0, writes) if ttl == '1h' else (writes, 0))
+    total = (g('input_tokens') * p['in'] + g('cache_read_input_tokens') * p['cache_read'] + w5 * p['in'] * CACHE_WRITE_5M
+             + w1 * p['in'] * CACHE_WRITE_1H + g('output_tokens') * p['out'])
+    return round(total * (BATCH_FACTOR if batch else 1.0) / 1e6, 6)
 
 
-def estimate_max_usd(model, prompt_chars, max_tokens, fallbacks):
+def estimate_max_usd(model, prompt_chars, max_tokens, fallbacks, *, batch=False, ttl=None):
+    """Worst case: (prompt_chars // 2 + 64) input tokens, all written to the cache at ttl's write rate when ttl is set, plus max_tokens
+    of output; the priciest model when fallbacks; times BATCH_FACTOR when batch."""
     p = max(MODELS.values(), key=lambda m: m['out']) if fallbacks else MODELS[model]  # a fallback may be served by a pricier model
-    return ((prompt_chars // 2 + 64) * p['in'] + max_tokens * p['out']) / 1e6  # 2 chars per token: deliberately high
+    rate = {'5m': CACHE_WRITE_5M, '1h': CACHE_WRITE_1H}.get(ttl, 1.0)
+    total = (prompt_chars // 2 + 64) * p['in'] * rate + max_tokens * p['out']  # 2 chars per token: deliberately high
+    return total * (BATCH_FACTOR if batch else 1.0) / 1e6
 
 
 def _reserve(store, est, cap):
     with _SPEND_LOCK:
-        spent = _month_spend(store)
-        if spent + sum(_RESERVED.values()) + est > cap + 1e-9:
+        with store.db() as c:
+            spent, pend = _committed_usd(c)
+        if spent + sum(_RESERVED.values()) + pend + est > cap + 1e-9:
             return None
         tok = secrets.token_hex(8)
         _RESERVED[tok] = est
@@ -326,18 +403,32 @@ def _release(tok):
         _RESERVED.pop(tok, None)
 
 
-def _record(store, *, actor, feature, model, served, egress, usage, cost, asset_ids, outcome, detail, duration_ms, prompt_chars):
-    """Append one row to ai_calls and return its id."""
+def reserve_job(store, est_total, cap, insert):
+    """Under _SPEND_LOCK: if spent + in-memory reservations + pending job requests + est_total fits, call insert(c) on one connection
+    (it writes the ai_jobs row and its ai_job_requests rows) and commit. Returns False, writing nothing, when it doesn't fit."""
+    with _SPEND_LOCK:
+        with store.lock, store.db() as c:
+            spent, pend = _committed_usd(c)
+            if spent + sum(_RESERVED.values()) + pend + est_total > cap + 1e-9:
+                return False
+            insert(c)
+            return True
+
+
+def _record(store, *, actor, feature, model, served, egress, usage, cost, asset_ids, outcome, detail, duration_ms, prompt_chars, job_id=None, c=None):
+    """Append one row to ai_calls and return its id. With `c` the row joins the caller's transaction, which commits it."""
     ids = list(dict.fromkeys(str(i) for i in (asset_ids or ())))[:ASSET_IDS_MAX]
     g = lambda k: int(getattr(usage, k, 0) or 0)
     who = actor or {}
-    with store.db() as c:
-        cur = c.execute('''INSERT INTO ai_calls(at, actor, actor_email, feature, model, served_model, egress, input_tokens, output_tokens,
-            cache_read_tokens, cache_write_tokens, cost_usd, asset_ids, outcome, detail, duration_ms, prompt_chars) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-                        (now(), who.get('user_id') or 'system', who.get('email'), feature, model, served, egress, g('input_tokens'), g('output_tokens'),
-                         g('cache_read_input_tokens'), g('cache_creation_input_tokens'), cost, json.dumps(ids), outcome,
-                         (detail or '')[:300] or None, duration_ms, prompt_chars))
-        return cur.lastrowid
+    sql = '''INSERT INTO ai_calls(at, actor, actor_email, feature, model, served_model, egress, input_tokens, output_tokens,
+            cache_read_tokens, cache_write_tokens, cost_usd, asset_ids, outcome, detail, duration_ms, prompt_chars, job_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'''
+    args = (now(), who.get('user_id') or 'system', who.get('email'), feature, model, served, egress, g('input_tokens'), g('output_tokens'),
+            g('cache_read_input_tokens'), g('cache_creation_input_tokens'), cost, json.dumps(ids), outcome, (detail or '')[:300] or None, duration_ms,
+            prompt_chars, job_id)
+    if c is not None:
+        return c.execute(sql, args).lastrowid
+    with store.db() as c2:
+        return c2.execute(sql, args).lastrowid
 
 
 def list_calls(store, limit=100, before=None):
@@ -352,7 +443,8 @@ def list_calls(store, limit=100, before=None):
     return [{'id': r['id'], 'at': r['at'], 'actor': r['actor'], 'actorEmail': r['actor_email'], 'feature': r['feature'], 'model': r['model'],
              'servedModel': r['served_model'], 'egress': r['egress'], 'inputTokens': r['input_tokens'], 'outputTokens': r['output_tokens'],
              'cacheReadTokens': r['cache_read_tokens'], 'cacheWriteTokens': r['cache_write_tokens'], 'costUsd': r['cost_usd'],
-             'assetIds': json.loads(r['asset_ids'] or '[]'), 'outcome': r['outcome'], 'detail': r['detail'], 'durationMs': r['duration_ms']} for r in rows]
+             'assetIds': json.loads(r['asset_ids'] or '[]'), 'outcome': r['outcome'], 'detail': r['detail'], 'durationMs': r['duration_ms'],
+             'jobId': r['job_id']} for r in rows]
 
 
 # ------------------------------------------------------------------ egress helpers
@@ -445,7 +537,72 @@ def _cap_notice(store, month):
     store.audit('system', 'ai.cap_reached', month, '')
 
 
-def complete(store, *, feature, actor, system, messages, asset_ids=(), samples_included=False, output_schema=None, max_tokens=None):
+class TooLarge(Exception):
+    """The request is too large for the selected model."""
+
+
+@dataclass
+class Prepared:
+    feature: str
+    model: str
+    params: dict  # exactly what goes to messages.create / a batch request's "params"
+    prompt_chars: int
+    est_usd: float
+    samples_included: bool
+
+
+def prepare(store, *, feature, system, messages, cached_context=None, output_schema=None, max_tokens=None, samples_included=False, batch=False, eff=None):
+    """Build one request. Sync calls and batch requests are built here, so what the evals and the tests see is what is sent."""
+    if feature not in FEATURES:
+        raise ValueError(f'Unknown AI feature “{feature}”')
+    fdef = FEATURES[feature]
+    eff = eff or effective(store)
+    model = eff['features'][feature]['model'] if fdef['configurable'] else fdef['model']
+    blocks = [{'type': 'text', 'text': system.rstrip() + '\n\n' + GUARD}]
+    if cached_context:
+        blocks.append({'type': 'text', 'text': cached_context})  # must already be wrapped by wrap_untrusted
+    blocks[-1]['cache_control'] = {'type': 'ephemeral', 'ttl': '1h'} if batch else {'type': 'ephemeral'}
+    max_tokens = max_tokens or fdef['max_tokens']
+    oc = {}
+    if fdef['effort']:
+        oc['effort'] = fdef['effort']
+    if output_schema:
+        oc['format'] = {'type': 'json_schema', 'schema': output_schema}
+    params = {'model': model, 'max_tokens': max_tokens, 'system': blocks, 'messages': messages}
+    if oc:
+        params['output_config'] = oc
+    prompt_chars = len(json.dumps(blocks, ensure_ascii=False)) + len(json.dumps(messages, ensure_ascii=False))
+    cap_tokens = MODELS[model].get('max_prompt_tokens')
+    if cap_tokens and prompt_chars / 3 > cap_tokens:
+        raise TooLarge()
+    est = estimate_max_usd(model, prompt_chars, max_tokens, bool(fdef['fallbacks']) and not batch, batch=batch, ttl='1h' if batch else '5m')
+    return Prepared(feature, model, params, prompt_chars, est, bool(samples_included))
+
+
+def read_response(resp, output_schema=None):
+    """(outcome, text, data, note) for a finished message, whether it came from a sync call or a batch result."""
+    if getattr(resp, 'stop_reason', None) == 'refusal':
+        return 'refused', None, None, 'The model declined to answer'
+    text = ''.join(b.text for b in resp.content if getattr(b, 'type', None) == 'text').strip()
+    if not text:
+        return 'empty', None, None, 'The model returned no text'
+    if output_schema:
+        try:
+            if getattr(resp, 'stop_reason', None) == 'max_tokens':
+                raise ValueError('cut off')
+            return 'ok', text, json.loads(text), None
+        except ValueError:
+            return 'invalid_output', None, None, 'The model’s answer could not be read'
+    return 'ok', text, None, None
+
+
+def _served_cost(model, resp, **kw):
+    served = getattr(resp, 'model', None) or model
+    return served, cost_usd(served if served in MODELS else model, getattr(resp, 'usage', None), **kw)
+
+
+def complete(store, *, feature, actor, system, messages, asset_ids=(), samples_included=False, output_schema=None, max_tokens=None,
+             cached_context=None, ttl=None):
     if feature not in FEATURES:
         raise ValueError(f'Unknown AI feature “{feature}”')
     fdef = FEATURES[feature]
@@ -471,15 +628,13 @@ def complete(store, *, feature, actor, system, messages, asset_ids=(), samples_i
                 lim.fail(uid)
         if limited:
             return Result(False, 'rate_limited', note='You’ve used Claude a lot in the last hour, so Cairn wrote this itself.')
-    model = eff['features'][feature]['model'] if fdef['configurable'] else fdef['model']
-    system_full = system.rstrip() + '\n\n' + GUARD
-    prompt_chars = len(system_full) + len(json.dumps(messages, ensure_ascii=False))
-    max_tokens = max_tokens or fdef['max_tokens']
-    cap_tokens = MODELS[model].get('max_prompt_tokens')
-    if cap_tokens and prompt_chars / 3 > cap_tokens:
+    try:
+        prep = prepare(store, feature=feature, system=system, messages=messages, cached_context=cached_context, output_schema=output_schema,
+                       max_tokens=max_tokens, samples_included=samples_included, eff=eff)
+    except TooLarge:
         return Result(False, 'too_large', note='That request is too large for the selected model.')
-    est = estimate_max_usd(model, prompt_chars, max_tokens, fdef['fallbacks'])
-    tok = _reserve(store, est, eff['monthlyCapUsd'])
+    model, prompt_chars = prep.model, prep.prompt_chars
+    tok = _reserve(store, prep.est_usd, eff['monthlyCapUsd'])
     if tok is None:
         _cap_notice(store, _month_bounds()[0])
         return Result(False, 'cap_reached', note='This month’s AI budget is used up.')
@@ -488,37 +643,13 @@ def complete(store, *, feature, actor, system, messages, asset_ids=(), samples_i
     t0 = time.perf_counter()
     try:
         try:
-            kw = dict(model=model, max_tokens=max_tokens, system=system_full, messages=messages)
-            oc = {}
-            if fdef['effort']:
-                oc['effort'] = fdef['effort']
-            if output_schema:
-                oc['format'] = {'type': 'json_schema', 'schema': output_schema}  # verify the shape against the API reference when a feature first uses it
-            if oc:
-                kw['output_config'] = oc
             if fdef['fallbacks']:
-                resp = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks='default', **kw)
+                resp = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks='default', **prep.params)
             else:
-                resp = client.messages.create(**kw)
-            served = getattr(resp, 'model', None) or model
+                resp = client.messages.create(**prep.params)
             usage = getattr(resp, 'usage', None)
-            cost = cost_usd(served if served in MODELS else model, usage)
-            if getattr(resp, 'stop_reason', None) == 'refusal':
-                outcome, note = 'refused', 'The model declined to answer'
-            else:
-                text = ''.join(b.text for b in resp.content if getattr(b, 'type', None) == 'text').strip()
-                if not text:
-                    outcome, note, text = 'empty', 'The model returned no text', None
-                elif output_schema:
-                    try:
-                        if getattr(resp, 'stop_reason', None) == 'max_tokens':
-                            raise ValueError('cut off')
-                        data = json.loads(text)
-                        outcome = 'ok'
-                    except ValueError:
-                        outcome, note, text = 'invalid_output', 'The model’s answer could not be read', None
-                else:
-                    outcome = 'ok'
+            served, cost = _served_cost(model, resp)
+            outcome, text, data, note = read_response(resp, output_schema)
         except Exception as e:  # noqa: BLE001 - mapped to an outcome below
             outcome, note = _classify(e)
             detail = type(e).__name__
@@ -534,6 +665,113 @@ def complete(store, *, feature, actor, system, messages, asset_ids=(), samples_i
                   note=None if outcome == 'ok' else note, model=served, call_id=call_id, cost_usd=cost)
 
 
+# ------------------------------------------------------------------ Message Batches (the only other place that touches the SDK)
+class BatchError(Exception):
+    """A batch transport problem, with a note for people."""
+
+
+NO_BATCH_SDK = 'This version of the Anthropic SDK has no Message Batches support'
+
+
+def _batches(client):
+    return getattr(getattr(client, 'messages', None), 'batches', None)
+
+
+def _iso(x):
+    if x is None:
+        return None
+    return x.isoformat() if hasattr(x, 'isoformat') else str(x)
+
+
+def _batch_info(b):
+    rc = getattr(b, 'request_counts', None)
+    counts = {k: int(getattr(rc, k, 0) or 0) for k in ('processing', 'succeeded', 'errored', 'canceled', 'expired')}
+    return {'status': getattr(b, 'processing_status', None), 'counts': counts, 'expiresAt': _iso(getattr(b, 'expires_at', None)),
+            'endedAt': _iso(getattr(b, 'ended_at', None))}
+
+
+def _batch_client():
+    client, reason = _get_client()
+    if client is None:
+        return None, reason
+    api = _batches(client)
+    if api is None:
+        return None, NO_BATCH_SDK
+    return api, None
+
+
+def _surely_not_created(e):
+    """True when a failed create certainly made no batch: the API answered with a refusal (4xx other than 408 and 409). A timeout, a dropped
+    connection or a 5xx may come after Anthropic accepted the batch, and an accepted batch is billed whether or not Cairn hears about it."""
+    names = {c.__name__ for c in type(e).__mro__}
+    if names & {'AuthenticationError', 'PermissionDeniedError', 'RateLimitError', 'BadRequestError', 'NotFoundError', 'UnprocessableEntityError'}:
+        return True
+    code = getattr(e, 'status_code', None)
+    return isinstance(code, int) and 400 <= code < 500 and code not in (408, 409)
+
+
+def batch_create(store, requests):
+    """(remote_id, info, error_note). On error, info is None when the batch surely wasn't made, or {'uncertain': True} when it may have been
+    (the caller then charges the worst case, as recover() does). The SDK's own retries are turned off here: a retried create after a
+    timeout can make a second, billed batch that Cairn would never hear of."""
+    client, reason = _get_client()
+    if client is None:
+        return None, None, reason
+    no_retry = getattr(client, 'with_options', None)
+    api = _batches(no_retry(max_retries=0) if callable(no_retry) else client)
+    if api is None:
+        return None, None, NO_BATCH_SDK
+    try:
+        b = api.create(requests=requests)
+    except Exception as e:  # noqa: BLE001
+        return None, (None if _surely_not_created(e) else {'uncertain': True}), _classify(e)[1]
+    return b.id, _batch_info(b), None
+
+
+def batch_retrieve(store, remote_id):
+    """(info, error_note)"""
+    api, reason = _batch_client()
+    if api is None:
+        return None, reason
+    try:
+        return _batch_info(api.retrieve(remote_id)), None
+    except Exception as e:  # noqa: BLE001
+        return None, _classify(e)[1]
+
+
+def batch_results(store, remote_id):
+    """Yields one dict per request, in whatever order the API sends them: custom_id, type, message (the SDK Message or None), error_type.
+    Raises BatchError on transport problems."""
+    api, reason = _batch_client()
+    if api is None:
+        raise BatchError(reason)
+    try:
+        for item in api.results(remote_id):
+            res = getattr(item, 'result', None)
+            typ = getattr(res, 'type', None)
+            err = getattr(res, 'error', None)
+            inner = getattr(err, 'error', None)
+            et = getattr(inner, 'type', None) or getattr(err, 'type', None)
+            yield {'custom_id': getattr(item, 'custom_id', None), 'type': typ, 'message': getattr(res, 'message', None) if typ == 'succeeded' else None,
+                   'error_type': str(et) if et else None}
+    except BatchError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise BatchError(_classify(e)[1])
+
+
+def batch_cancel(store, remote_id):
+    """An error note, or None."""
+    api, reason = _batch_client()
+    if api is None:
+        return reason
+    try:
+        api.cancel(remote_id)
+    except Exception as e:  # noqa: BLE001
+        return _classify(e)[1]
+    return None
+
+
 # ------------------------------------------------------------------ routes (/api/ai/*)
 def _models_list():
     return [{'id': k, 'label': v['label'], 'inputPerMTok': v['in'], 'outputPerMTok': v['out']} for k, v in MODELS.items()]
@@ -542,7 +780,7 @@ def _models_list():
 def _settings_body(store):
     eff = effective(store)
     return {'settings': load_settings(store), 'effective': eff, 'locks': locks(store), 'models': _models_list(),
-            'features': [{'id': k, 'label': v['label'], 'defaultModel': v['model']} for k, v in FEATURES.items() if v['configurable']],
+            'features': [{'id': k, 'label': v['label'], 'defaultModel': v['model'], 'bulk': bool(v.get('bulk'))} for k, v in FEATURES.items() if v['configurable']],
             'status': _availability(store), 'usage': month_usage(store), 'userLimitPerHour': _user_limit(),
             'modes': list(MODES)}
 

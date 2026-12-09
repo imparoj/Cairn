@@ -1,12 +1,12 @@
-{"id": "desc-01", "asset": "Customer", "mustMention": ["customer"], "maxWords": 60}
-{"id": "desc-02", "asset": "Active Customer", "mustMention": ["active"], "maxWords": 60}
-{"id": "desc-03", "asset": "Email Address", "mustMention": ["email"], "maxWords": 60}
-{"id": "desc-04", "asset": "Date of Birth", "mustMention": ["date"], "maxWords": 60}
-{"id": "desc-05", "asset": "Customer Lifetime Value", "mustMention": ["customer"], "maxWords": 60}
-{"id": "desc-06", "asset": "Net Revenue", "mustMention": ["net"], "maxWords": 60}
-{"id": "desc-07", "asset": "Gross Margin", "mustMention": ["gross"], "maxWords": 60}
-{"id": "desc-08", "asset": "Order", "mustMention": ["order"], "maxWords": 60}
-{"id": "desc-09", "asset": "Churn Rate", "mustMention": ["churn"], "maxWords": 60}
-{"id": "desc-10", "asset": "Average Order Value", "mustMention": ["average"], "maxWords": 60}
-{"id": "desc-11", "asset": "crm.orders", "mustMention": ["orders"], "maxWords": 60}
-{"id": "desc-12", "asset": "Executive Revenue Dashboard", "mustMention": ["executive"], "maxWords": 60}
+{"id": "desc-01", "asset": "crm.customers", "mustMention": ["customer"], "maxWords": 60}
+{"id": "desc-02", "asset": "crm.orders", "mustMention": ["order"], "maxWords": 60}
+{"id": "desc-03", "asset": "crm.order_items", "mustMention": ["item"], "maxWords": 60}
+{"id": "desc-04", "asset": "staging.stg_customers", "mustMention": ["customer"], "maxWords": 60}
+{"id": "desc-05", "asset": "staging.stg_orders", "mustMention": ["order"], "maxWords": 60}
+{"id": "desc-06", "asset": "analytics.dim_customer", "mustMention": ["customer"], "maxWords": 60}
+{"id": "desc-07", "asset": "analytics.fact_sales", "mustMention": ["sales"], "maxWords": 60}
+{"id": "desc-08", "asset": "marts.revenue_monthly", "mustMention": ["revenue"], "maxWords": 60}
+{"id": "desc-09", "asset": "crm.customers.email", "mustMention": ["email"], "maxWords": 60}
+{"id": "desc-10", "asset": "analytics.fact_sales.net_amount", "mustMention": ["amount"], "maxWords": 60}
+{"id": "desc-11", "asset": "analytics.fact_sales.order_date", "mustMention": ["date"], "maxWords": 60}
+{"id": "desc-12", "asset": "marts.revenue_monthly.net_revenue", "mustMention": ["revenue"], "maxWords": 60}

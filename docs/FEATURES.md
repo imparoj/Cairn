@@ -138,7 +138,7 @@ Admins find **Settings → AI**. It shows whether Claude is available on the ser
 
 ## AI suggestions
 
-A suggestion is a change Claude proposed: a description, one added classification, or a link to a business term. Suggestions sit in **AI suggestions** (Editor and above). A person sees a pending suggestion only if they could make that edit themselves. Viewers don't see the inbox.
+A suggestion is a change Claude proposed: a description, one added classification, a link to a business term, or a new quality rule. Suggestions sit in **AI suggestions** (Editor and above). A person sees a pending suggestion only if they could make that edit themselves. Viewers don't see the inbox.
 
 - **Accept** applies the change in your name, with your permissions, exactly as if you had typed it; it shows in the asset's history under you.
 - **Edit…** lets you change the value, then accepts your version.
@@ -146,7 +146,23 @@ A suggestion is a change Claude proposed: a description, one added classificatio
 - A suggestion whose target changed since it was made (someone edited the description, the label is already there, the asset is gone) is set aside and never applied.
 - Decided suggestions are kept and can't be changed. Stewards and admins see all of them; others see the ones they decided. Replacing the workspace (import or reset) sets pending ones aside.
 
-In this release nothing creates suggestions except a test route: with `CAIRN_AI_DEV=1`, an admin can `POST /api/suggestions/dev`, and the result is labelled "Test suggestion".
+**What creates suggestions.** Only server code does, from four features:
+
+- **Data class labels**: PII, Sensitive, Confidential or Financial (never Public), on columns. Sends no sample values.
+- **Description drafts** for tables and columns with no description or only the scanner's placeholder.
+- **Business term links**: which glossary term a table, column or report represents.
+- **Quality rule ideas** (off until an admin turns them on): not null, unique, pattern, range, allowed values, freshness or row count on a scanned column or table; never custom SQL. **Accepting a rule doesn't run it**: it is added with no results, and a check run evaluates it. A value check on personal data still needs a steward.
+
+| | Viewer | Editor | Steward | Admin |
+|---|---|---|---|---|
+| Suggest on one asset (the asset's More menu) | no | yes | yes | yes |
+| Start a bulk run (**Run on many assets…** in the inbox) or see runs | no | no | yes | yes |
+| Cancel a bulk run | no | no | your own | any |
+| Check a run now; change AI settings | no | no | no | yes |
+
+Suggest on one asset waits for the answer. A bulk run goes through the Message Batches API at half price in the background, usually within an hour; the **Bulk runs** card under the inbox shows progress, cost and what was made, and you can cancel it. Bulk runs skip assets that already have a waiting suggestion, and a value someone rejected isn't proposed again (a rejected description draft is not redrafted for an unchanged description for 30 days). Rule ideas are per asset only. The inbox can be filtered by kind.
+
+For testing, with `CAIRN_AI_DEV=1` an admin can also `POST /api/suggestions/dev`; the result is labelled "Test suggestion".
 
 ## Tests
 

@@ -222,7 +222,7 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .mform { padding: 22px 24px; display: flex; flex-direction: column; gap: 13px; }
 .mform h2 { font-size: 18px; }
 .mform label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 500; color: var(--muted); }
-.mform input:not([type=checkbox]), .mform select, .mform textarea, .inp {
+.mform input:not([type=checkbox]):not([type=radio]), .mform select, .mform textarea, .inp {
   font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; width: 100%;
 }
 .mform input:focus, .mform select:focus, .mform textarea:focus, .inp:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
@@ -230,6 +230,9 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .mform fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 10px; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .mform legend { font-size: 13px; color: var(--muted); padding: 0 4px; }
 .mform label.chk { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-weight: 400; }
+.radios { display: flex; flex-direction: column; gap: 8px; }
+.radios label.chk { display: flex; align-items: flex-start; gap: 6px; }
+.mform .radios label.chk select { flex: 1; width: auto; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--text); color: var(--surface); padding: 10px 16px; border-radius: 10px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 200; }
@@ -693,6 +696,7 @@ body.front-page .sync { margin-left: 0; }
 }
 
 /* AI suggestions */
+.sugg-rule { overflow-wrap: anywhere; white-space: normal; }
 .sugg-diff { display: grid; gap: 4px; margin: 6px 0; font-size: 13px; }
 .sugg-old { color: var(--muted); }
 .sugg-old:not(:empty) { text-decoration: line-through; text-decoration-color: var(--faint); }

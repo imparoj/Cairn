@@ -248,6 +248,22 @@ Settings → AI (admins) has three choices for **Use Claude**:
 
 `CAIRN_AI=off` overrides all three and an admin can't undo it from the page.
 
+**Features and what each sends.** Besides Ask, four features turn model output into suggestions (nothing is written until a person accepts): personal and sensitive data labels, description drafts, business term links and quality rule ideas. Each has its own switch, model and the shared budget in Settings → AI; quality rule ideas start **off**.
+
+- Labels (`classify`) send metadata only: names, types, descriptions, profile percentages. They never send sample values, whatever *What Claude may see* says.
+- Description drafts and rule ideas send metadata, plus a few sample values for non-personal columns when an admin allows samples.
+- Business term links send metadata and the definitions of the glossary terms; no samples.
+
+**Bulk runs** (stewards and admins) send many assets at once through the Message Batches API at half the standard price, and usually finish within an hour. **Batches are not covered by zero data retention: Anthropic keeps batch results for 29 days.** Use per-asset Suggest, or turn bulk runs off with `CAIRN_AI_JOBS_PER_DAY=0`, if that doesn't suit your data policy. While a run is open, the worst-case cost of every request still waiting is held against the monthly budget (shown as "held for running bulk runs"); each result is costed in the month it is settled. A run that is interrupted while being sent (Cairn stopped at that moment), or whose sending failed in a way that leaves open whether Anthropic received it (a timeout, a dropped connection or a server error), can't be found again, so it is charged at its worst case. A run Anthropic plainly refused costs nothing. Turning off AI, turning off the feature, or lowering *What Claude may see* below what a run sent cancels the run; results already finished are still settled. Import and reset cancel open runs and discard their results.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CAIRN_AI_POLL_SECONDS` | `60` | Minimum seconds between checks of one bulk run (15 to 3600) |
+| `CAIRN_AI_JOBS_PER_DAY` | `5` | Bulk runs one person may start in a rolling 24 hours; `0` turns bulk runs off |
+| `CAIRN_AI_JOB_MAX_ITEMS` | `2000` | Assets in one bulk run (1 to 20000) |
+
+Bulk runs need the first-party Anthropic API (not Bedrock, Vertex AI or Foundry) and a version of the `anthropic` package that has Message Batches.
+
 **What is sent:** names, types, descriptions, classifications, lineage facts and profile percentages of the assets involved, and the question typed in Ask. **What is never sent:** row values, unless an admin switches *What Claude may see* to include sample values, and then never for columns classified PII or Sensitive, columns inside such a table, columns where personal data was detected, or columns with personal-looking names. `CAIRN_AI_EGRESS_MAX=metadata` forbids samples whatever the setting.
 
 **Records:** every model request is recorded in the `ai_calls` table (who, which feature and model, tokens, cost, outcome, which assets; never the prompt or the answer) and shown under Settings → AI → Recent calls. The table is append-only: database triggers refuse updates and deletes, and import and reset leave it alone. Someone with shell access to the database file can still drop the triggers.

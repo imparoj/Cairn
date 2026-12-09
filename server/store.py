@@ -64,7 +64,35 @@ CREATE TRIGGER IF NOT EXISTS suggestions_final BEFORE UPDATE ON suggestions WHEN
 CREATE TRIGGER IF NOT EXISTS suggestions_content BEFORE UPDATE OF id, created_at, feature, created_by, call_id, model, asset_id, field, proposed,
   base, rationale, confidence, dedupe ON suggestions BEGIN SELECT RAISE(ABORT, 'a suggestion’s content can’t change'); END;
 CREATE TRIGGER IF NOT EXISTS suggestions_no_delete BEFORE DELETE ON suggestions BEGIN SELECT RAISE(ABORT, 'suggestions are kept'); END;
+
+CREATE TABLE IF NOT EXISTS ai_jobs (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_by TEXT NOT NULL, created_email TEXT,
+  feature TEXT NOT NULL, model TEXT NOT NULL, egress TEXT NOT NULL DEFAULT 'metadata', scope TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL CHECK (status IN ('submitting','running','canceling','collecting','done','failed','canceled','lost')),
+  remote_id TEXT, items INTEGER NOT NULL, requests INTEGER NOT NULL, reserved_usd REAL NOT NULL, cost_usd REAL NOT NULL DEFAULT 0,
+  counts TEXT NOT NULL DEFAULT '{}', suggestions INTEGER NOT NULL DEFAULT 0, invalid INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT, ended_at TEXT, last_polled_at TEXT, poll_errors INTEGER NOT NULL DEFAULT 0, cancel_requested INTEGER NOT NULL DEFAULT 0,
+  discard INTEGER NOT NULL DEFAULT 0, note TEXT);
+CREATE INDEX IF NOT EXISTS ai_jobs_status ON ai_jobs(status);
+CREATE INDEX IF NOT EXISTS ai_jobs_creator ON ai_jobs(created_by, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_jobs_one_open ON ai_jobs(feature) WHERE status IN ('submitting','running','canceling','collecting');
+CREATE TRIGGER IF NOT EXISTS ai_jobs_no_delete BEFORE DELETE ON ai_jobs BEGIN SELECT RAISE(ABORT, 'ai_jobs are kept'); END;
+
+CREATE TABLE IF NOT EXISTS ai_job_requests (job_id TEXT NOT NULL, custom_id TEXT NOT NULL, asset_ids TEXT NOT NULL, refs TEXT NOT NULL,
+  prompt_chars INTEGER NOT NULL, est_usd REAL NOT NULL, samples INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done')), outcome TEXT, call_id INTEGER,
+  PRIMARY KEY (job_id, custom_id));
+CREATE TRIGGER IF NOT EXISTS ai_job_requests_final BEFORE UPDATE ON ai_job_requests WHEN OLD.state = 'done'
+  BEGIN SELECT RAISE(ABORT, 'a settled request is final'); END;
+CREATE TRIGGER IF NOT EXISTS ai_job_requests_no_delete BEFORE DELETE ON ai_job_requests BEGIN SELECT RAISE(ABORT, 'ai_job_requests are kept'); END;
 '''
+
+
+def _migrate(c):
+    """Additive, idempotent changes that CREATE ... IF NOT EXISTS can't express. Never drops or rewrites data."""
+    cols = {r[1] for r in c.execute('PRAGMA table_info(ai_calls)')}
+    if 'job_id' not in cols:
+        c.execute('ALTER TABLE ai_calls ADD COLUMN job_id TEXT')  # ALTER is not an UPDATE: the append-only triggers don't fire
+    c.execute('CREATE INDEX IF NOT EXISTS ai_calls_job ON ai_calls(job_id)')
 
 
 def now():
@@ -87,6 +115,7 @@ class Store:
             if cols and 'path' not in cols:  # index layout from an older version: rebuild it
                 c.execute('DROP TABLE search')
             c.executescript(SCHEMA)
+            _migrate(c)
             if not c.execute('SELECT 1 FROM search LIMIT 1').fetchone():
                 self._index(c, self.load_items(c, 'assets'))
         self.seeded()  # installs from before the flag: a workspace that already holds assets is marked as set up

@@ -67,7 +67,7 @@ class InProcess(unittest.TestCase):
     def test_the_view_has_the_documented_shape(self):
         v = mk(self.store, 'c_cid', 'classifications', 'PII', rationale='looks personal', confidence=1.7)
         self.assertEqual(set(v), {'id', 'assetId', 'assetName', 'assetType', 'field', 'proposed', 'current', 'rationale', 'model', 'confidence', 'feature', 'createdAt',
-                                  'status', 'stale', 'staleReason', 'decidedBy', 'decidedAt', 'applied', 'reason', 'termName'})
+                                  'status', 'stale', 'staleReason', 'decidedBy', 'decidedAt', 'applied', 'reason', 'termName', 'ruleSummary'})
         self.assertEqual((v['assetName'], v['assetType'], v['current'], v['confidence'], v['status']), ('crm.customers.customer_id', 'Column', [], 1.0, 'pending'))
         t = mk(self.store, 'tb_stgc', 'represents', 't_customer')
         self.assertEqual((t['termName'], t['current']), ('Customer', []))
@@ -248,7 +248,7 @@ class Http(unittest.TestCase):
         self.assertEqual((done['proposed'], done['applied']), ('The model’s wording.', 'Tom’s better wording.'))
 
     def test_edit_to_an_invalid_value_is_refused_and_stays_pending(self):
-        s = self.make('c_cid', 'classifications', 'PII')
+        s = self.make('c_ehash', 'classifications', 'Confidential')  # (an identical pending suggestion would not be made again)
         r = self.one('tom', s['id'], value='TopSecret')
         self.assertEqual(r['result'], 'invalid')
         self.assertEqual(self.stored(s['id'])['status'], 'pending')
