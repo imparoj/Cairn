@@ -8,14 +8,21 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'server'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 DEMO_PASSWORD = 'harbor-demo'
+
+# In-process code never builds a real Anthropic client, and never picks up a developer's `ant auth login` profile or API key.
+os.environ['CAIRN_AI_OFFLINE'] = '1'
+for _k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'):
+    os.environ.pop(_k, None)
 
 
 def free_port():
@@ -43,8 +50,9 @@ class Server:
         self.port = free_port()
         self.scheme = 'https' if tls else 'http'
         e = dict(os.environ, CAIRN_DATA_DIR=os.path.join(self.dir, 'data'), CAIRN_QUIET='1')
-        for k in [k for k in e if k.startswith('CAIRN_OIDC') or k in ('CAIRN_PUBLIC_URL', 'ANTHROPIC_API_KEY')]:
+        for k in [k for k in e if k.startswith('CAIRN_OIDC') or k in ('CAIRN_PUBLIC_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN')]:
             e.pop(k)
+        e['CAIRN_AI_OFFLINE'] = '1'
         e['CAIRN_DEMO_AUTOSEED'] = '0'  # most tests load their own workspace through /api/bootstrap; the ones about start-up ask for it
         e.update(env or {})
         cmd = [sys.executable, os.path.join(ROOT, 'server', 'server.py'), '--port', str(self.port)] + (args or [])
@@ -125,3 +133,103 @@ def bootstrapped_server(**kw):
     st, r = c.call('POST', '/api/bootstrap', {'workspace': ws})
     assert st == 200, r
     return srv
+
+
+# ---------------------------------------------------------------- AI fakes
+# Named like the SDK's classes, so ai._classify treats them the same way without importing anthropic.
+class APIConnectionError(Exception):
+    pass
+
+
+class APITimeoutError(APIConnectionError):
+    pass
+
+
+class APIStatusError(Exception):
+    def __init__(self, status_code=500, msg='error'):
+        super().__init__(msg)
+        self.status_code = status_code
+
+
+class RateLimitError(APIStatusError):
+    def __init__(self):
+        super().__init__(429, 'rate limited')
+
+
+class AuthenticationError(APIStatusError):
+    def __init__(self):
+        super().__init__(401, 'unauthorized')
+
+
+class FakeUsage:
+    def __init__(self, input_tokens=100, output_tokens=50, cache_read_input_tokens=0, cache_creation_input_tokens=0):
+        self.input_tokens, self.output_tokens = input_tokens, output_tokens
+        self.cache_read_input_tokens, self.cache_creation_input_tokens = cache_read_input_tokens, cache_creation_input_tokens
+
+
+class FakeBlock:
+    def __init__(self, type, text):
+        self.type, self.text = type, text
+
+
+class FakeResponse:
+    def __init__(self, text='ok', stop_reason='end_turn', model='claude-opus-5-5', usage=None, thinking=False):
+        self.content = ([FakeBlock('thinking', 'hmm')] if thinking else []) + [FakeBlock('text', text)]
+        self.stop_reason, self.model, self.usage = stop_reason, model, usage or FakeUsage()
+
+
+class _Messages:
+    def __init__(self, owner, beta):
+        self.owner, self.beta = owner, beta
+
+    def create(self, **kw):
+        return self.owner._answer(dict(kw, beta=self.beta))
+
+
+class _Beta:
+    def __init__(self, owner):
+        self.messages = _Messages(owner, True)
+
+
+class FakeAnthropic:
+    """Stands in for anthropic.Anthropic. `script` is a list of responses, exceptions or callables taking the request kwargs,
+    used in order; the last one repeats. Every request is recorded in `calls` (with 'beta': True for client.beta.messages)."""
+
+    def __init__(self, script=None, delay=0.0):
+        self.script = list(script) if isinstance(script, (list, tuple)) else [script if script is not None else FakeResponse()]
+        self.delay, self.calls, self._n, self._lock = delay, [], 0, threading.Lock()
+        self.messages = _Messages(self, False)
+        self.beta = _Beta(self)
+
+    def _answer(self, kw):
+        with self._lock:
+            self.calls.append(kw)
+            item = self.script[min(self._n, len(self.script) - 1)]
+            self._n += 1
+        if self.delay:
+            time.sleep(self.delay)
+        if callable(item) and not isinstance(item, (FakeResponse, BaseException)):
+            item = item(kw)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+@contextmanager
+def fake_ai(script=None, delay=0.0):
+    import ai
+    fake = FakeAnthropic(script, delay)
+    ai._reset_for_tests()
+    ai._set_client_for_tests(fake)
+    try:
+        yield fake
+    finally:
+        ai._set_client_for_tests(None)
+        ai._reset_for_tests()
+
+
+def temp_store():
+    """(store, cleanup) on a fresh temp folder, for in-process tests."""
+    from store import Store
+    d = tempfile.mkdtemp(prefix='cairn-test-')
+    return Store(os.path.join(d, 'data', 'cairn.db')), lambda: shutil.rmtree(d, ignore_errors=True)

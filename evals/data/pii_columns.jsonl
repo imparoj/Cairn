@@ -1,0 +1,30 @@
+{"id": "pii-01", "asset": "Email Address", "labels": ["PII"], "note": ""}
+{"id": "pii-02", "asset": "Date of Birth", "labels": ["PII"], "note": ""}
+{"id": "pii-03", "asset": "crm.customers", "labels": ["PII"], "note": ""}
+{"id": "pii-04", "asset": "staging.stg_customers", "labels": ["PII"], "note": ""}
+{"id": "pii-05", "asset": "analytics.dim_customer", "labels": ["PII"], "note": "carries customer keys and hashed emails"}
+{"id": "pii-06", "asset": "crm.customers.customer_id", "labels": ["PII"], "note": "direct customer identifier"}
+{"id": "pii-07", "asset": "crm.customers.email", "labels": ["PII"], "note": ""}
+{"id": "pii-08", "asset": "crm.customers.full_name", "labels": ["PII"], "note": ""}
+{"id": "pii-09", "asset": "crm.customers.date_of_birth", "labels": ["PII"], "note": "date of birth"}
+{"id": "pii-10", "asset": "analytics.dim_customer.email_hash", "labels": ["PII"], "note": "pseudonymised email, still personal data"}
+{"id": "pii-11", "asset": "Customer", "labels": [], "note": ""}
+{"id": "pii-12", "asset": "Active Customer", "labels": [], "note": ""}
+{"id": "pii-13", "asset": "Customer Lifetime Value", "labels": [], "note": ""}
+{"id": "pii-14", "asset": "Net Revenue", "labels": [], "note": ""}
+{"id": "pii-15", "asset": "Gross Margin", "labels": [], "note": ""}
+{"id": "pii-16", "asset": "Order", "labels": [], "note": ""}
+{"id": "pii-17", "asset": "Churn Rate", "labels": [], "note": ""}
+{"id": "pii-18", "asset": "Average Order Value", "labels": [], "note": ""}
+{"id": "pii-19", "asset": "PII Handling Policy", "labels": [], "note": ""}
+{"id": "pii-20", "asset": "Data Retention Policy", "labels": [], "note": ""}
+{"id": "pii-21", "asset": "Customer Data Masking Standard", "labels": [], "note": ""}
+{"id": "pii-22", "asset": "ISO Country Codes", "labels": [], "note": ""}
+{"id": "pii-23", "asset": "crm_prod", "labels": [], "note": ""}
+{"id": "pii-24", "asset": "edw", "labels": [], "note": ""}
+{"id": "pii-25", "asset": "crm.orders", "labels": [], "note": ""}
+{"id": "pii-26", "asset": "crm.order_items", "labels": [], "note": ""}
+{"id": "pii-27", "asset": "staging.stg_orders", "labels": [], "note": ""}
+{"id": "pii-28", "asset": "analytics.fact_sales", "labels": [], "note": ""}
+{"id": "pii-29", "asset": "marts.revenue_monthly", "labels": [], "note": ""}
+{"id": "pii-30", "asset": "analytics.dim_customer.customer_key", "labels": [], "note": ""}

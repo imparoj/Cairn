@@ -2,14 +2,15 @@
   const NAV = [
     ['home', 'Ask', 'ask'], ['overview', 'Overview', 'overview'], ['catalog', 'Catalog'], ['glossary', 'Glossary'], ['domains', 'Domains & Products'], null,
     ['lineage', 'Lineage'], ['quality', 'Data Quality'], ['policies', 'Policies & Privacy'], ['insights', 'Insights'], null,
-    ['sources', 'Sources'], ['tasks', 'Tasks'], ['teams', 'Teams'], ['model', 'Data model'], ['settings', 'Settings'],
+    ['sources', 'Sources'], ['tasks', 'Tasks'], ['suggestions', 'AI suggestions', 'sparkle'], ['teams', 'Teams'], ['model', 'Data model'], ['settings', 'Settings'],
   ];
   function renderNav(active) {
     const myOpen = db.tasks.filter((t) => t.status === 'Open' && t.assignee === db.currentUser).length;
     $('#nav').innerHTML = NAV.map((n) => {
       if (!n) return '<div class="sep"></div>';
       const [k, l, icn] = n;
-      const badge = k === 'tasks' && myOpen ? `<span class="badge">${myOpen}</span>` : '';
+      if (k === 'suggestions' && !(API.on && can('editor'))) return '';
+      const badge = k === 'tasks' && myOpen ? `<span class="badge">${myOpen}</span>` : k === 'suggestions' && AIS.pending ? `<span class="badge">${AIS.capped ? '500+' : AIS.pending}</span>` : '';
       return `<a href="#/${k}" class="${k === active ? 'on' : ''}">${ic(icn || k)}<span>${l}</span>${badge}</a>`;
     }).join('');
   }
@@ -50,6 +51,7 @@
       case 'policies': html = vPolicies(); break;
       case 'insights': html = vInsights(); break;
       case 'tasks': html = vTasks(q); break;
+      case 'suggestions': html = API.on && can('editor') ? vSuggestions(q) : vNotFound('AI suggestions need the Cairn server and the Editor role.'); break;
       case 'teams': html = parts[1] ? vTeam(parts[1]) : vTeams(); break;
       case 'settings': html = vSettings(); break;
       case 'model': html = vModel(q); break;
@@ -66,6 +68,7 @@
     if (r === 'glossary') renderGloss();
     if (r === 'sources') loadSources();
     if (r === 'settings' && API.on) loadSettingsExtras();
+    if (r === 'suggestions' && API.on) { suggLoad(); aiLoadCount(); }
     if (r === 'ask' || r === 'home') autoAsk(q);
     applyGates($('#main'));
     document.querySelectorAll('.lin-wrap').forEach((w) => {

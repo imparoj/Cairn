@@ -12,3 +12,7 @@ __pycache__/
 .DS_Store
 .claude/
 *.tmp
+
+# Eval results are not committed
+evals/results/
+!evals/data/

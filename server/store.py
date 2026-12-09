@@ -41,6 +41,29 @@ CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, name TEXT, kind TEX
 CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT, token_hash TEXT UNIQUE, prefix TEXT,
   created_at TEXT, last_used TEXT, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, name, path, type, body, tokenize='porter unicode61');
+
+CREATE TABLE IF NOT EXISTS ai_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, actor_email TEXT,
+  feature TEXT NOT NULL, model TEXT NOT NULL, served_model TEXT, egress TEXT NOT NULL DEFAULT 'metadata',
+  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, asset_ids TEXT NOT NULL DEFAULT '[]',
+  outcome TEXT NOT NULL, detail TEXT, duration_ms INTEGER, prompt_chars INTEGER);
+CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls(at);
+CREATE TRIGGER IF NOT EXISTS ai_calls_no_update BEFORE UPDATE ON ai_calls BEGIN SELECT RAISE(ABORT, 'ai_calls is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ai_calls_no_delete BEFORE DELETE ON ai_calls BEGIN SELECT RAISE(ABORT, 'ai_calls is append-only'); END;
+
+CREATE TABLE IF NOT EXISTS suggestions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, feature TEXT NOT NULL, created_by TEXT NOT NULL,
+  call_id INTEGER, model TEXT NOT NULL, asset_id TEXT NOT NULL, field TEXT NOT NULL, proposed TEXT NOT NULL, base TEXT NOT NULL,
+  rationale TEXT NOT NULL DEFAULT '', confidence REAL, dedupe TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected','superseded')),
+  decided_by TEXT, decided_at TEXT, applied TEXT, reason TEXT);
+CREATE INDEX IF NOT EXISTS suggestions_status ON suggestions(status, created_at);
+CREATE INDEX IF NOT EXISTS suggestions_asset ON suggestions(asset_id);
+CREATE UNIQUE INDEX IF NOT EXISTS suggestions_one_pending ON suggestions(dedupe) WHERE status = 'pending';
+CREATE TRIGGER IF NOT EXISTS suggestions_final BEFORE UPDATE ON suggestions WHEN OLD.status != 'pending'
+  BEGIN SELECT RAISE(ABORT, 'a decided suggestion is final'); END;
+CREATE TRIGGER IF NOT EXISTS suggestions_content BEFORE UPDATE OF id, created_at, feature, created_by, call_id, model, asset_id, field, proposed,
+  base, rationale, confidence, dedupe ON suggestions BEGIN SELECT RAISE(ABORT, 'a suggestion’s content can’t change'); END;
+CREATE TRIGGER IF NOT EXISTS suggestions_no_delete BEFORE DELETE ON suggestions BEGIN SELECT RAISE(ABORT, 'suggestions are kept'); END;
 '''
 
 

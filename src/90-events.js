@@ -90,6 +90,7 @@
     ...TEAM_ACTIONS,
     ...ACCESS_ACTIONS,
     ...BULK_ACTIONS,
+    ...AI_ACTIONS,
   };
   const CHANGE_ACTIONS = {
     reassign: (t) => { const tk = db.tasks.find((x) => x.id === t.dataset.id); tk.assignee = t.value; notify([t.value], `${me().name} assigned you: ${tk.title}`, tk.type === 'Issue' ? '#/quality?tab=incidents' : '#/tasks', 'assignment'); save(); toast(`Assigned to ${uname(t.value)}`); render(); },
@@ -105,6 +106,7 @@
     ...SERVER_CHANGE_ACTIONS,
     ...TEAM_CHANGE_ACTIONS,
     ...BULK_CHANGE_ACTIONS,
+    ...AI_CHANGE_ACTIONS,
   };
 
   document.addEventListener('click', (e) => {

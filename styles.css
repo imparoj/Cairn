@@ -691,3 +691,11 @@ body.front-page .sync { margin-left: 0; }
   .team-grid { grid-template-columns: 1fr; }
   .toast.has-action { max-width: calc(100vw - 32px); }
 }
+
+/* AI suggestions */
+.sugg-diff { display: grid; gap: 4px; margin: 6px 0; font-size: 13px; }
+.sugg-old { color: var(--muted); }
+.sugg-old:not(:empty) { text-decoration: line-through; text-decoration-color: var(--faint); }
+.sugg-new { color: var(--text); }
+.sugg-more summary { cursor: pointer; list-style: none; }
+.task.sugg > input[type=checkbox] { margin-top: 4px; }

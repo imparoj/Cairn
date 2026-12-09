@@ -19,7 +19,7 @@ This guide takes Cairn from the demo on your laptop to a server your team signs 
 | Extra | Install with |
 |---|---|
 | PostgreSQL sources | `pip install psycopg2-binary` |
-| Claude-written answers in Ask Cairn | `pip install anthropic`, then set `ANTHROPIC_API_KEY` |
+| Claude-written answers in Ask Cairn | `pip install anthropic`, then set `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`), or run `ant auth login` as the user that runs Cairn and choose **On** in Settings → AI |
 
 Cairn stores everything in one SQLite file (`data/cairn.db`). That comfortably serves a team of tens of people. Plan to move storage to PostgreSQL before you reach hundreds of active users.
 
@@ -238,6 +238,22 @@ Cairn tells people when something needs them, by email and in Slack. Nothing is 
 
 Only admins can add or remove channels. Cairn accepts `https://hooks.slack.com/` URLs only, never shows a saved URL again (it is masked), and keeps it out of the audit log and error messages. The audit log records `alert.sent`, `alert.failed` (the first failure and the final one) and channel changes.
 
+## AI and your data
+
+Settings → AI (admins) has three choices for **Use Claude**:
+
+- **Auto** (the default): Claude is used only if `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set in the environment of the Cairn process. A host that merely has an `ant auth login` profile does not start sending anything.
+- **On**: Cairn uses whatever credential the Anthropic SDK finds, including an `ant auth login` profile of the user that runs Cairn.
+- **Off**: Cairn never calls Claude.
+
+`CAIRN_AI=off` overrides all three and an admin can't undo it from the page.
+
+**What is sent:** names, types, descriptions, classifications, lineage facts and profile percentages of the assets involved, and the question typed in Ask. **What is never sent:** row values, unless an admin switches *What Claude may see* to include sample values, and then never for columns classified PII or Sensitive, columns inside such a table, columns where personal data was detected, or columns with personal-looking names. `CAIRN_AI_EGRESS_MAX=metadata` forbids samples whatever the setting.
+
+**Records:** every model request is recorded in the `ai_calls` table (who, which feature and model, tokens, cost, outcome, which assets; never the prompt or the answer) and shown under Settings → AI → Recent calls. The table is append-only: database triggers refuse updates and deletes, and import and reset leave it alone. Someone with shell access to the database file can still drop the triggers.
+
+**Budget:** each call reserves its worst-case cost before it is made, so the monthly cap holds under concurrent use; the real cost is recorded afterwards. The cap can be passed by at most a few cents if a prompt turns out larger than the estimate. This works inside one Cairn process. Running two Cairn processes on one database is not supported.
+
 ## Security notes
 
 - The server listens on `127.0.0.1` only. Use `--host` to change this, and use HTTPS when you do (see section 4).
@@ -270,7 +286,7 @@ Workspaces from older versions upgrade themselves on start, and nothing is delet
 - [ ] Single sign-on configured, and a password admin kept for emergencies.
 - [ ] Backups copied off the machine.
 - [ ] Database sources use read-only logins, with their passwords in environment variables.
-- [ ] `ANTHROPIC_API_KEY` set if you want Claude to write Ask Cairn's answers. Only facts computed from the catalog are sent, never row-level data.
+- [ ] Decide whether Claude is used (Settings → AI). By default only catalog metadata is sent, the monthly budget is $25, and each person is limited to 60 model calls an hour. Set `CAIRN_AI=off` to forbid it outright, or `CAIRN_AI_EGRESS_MAX=metadata` to forbid sample values.
 
 ## Environment variables
 
@@ -293,5 +309,11 @@ Workspaces from older versions upgrade themselves on start, and nothing is delet
 | `CAIRN_IDLE_TIMEOUT`, `CAIRN_REQUEST_TIMEOUT`, `CAIRN_HANDSHAKE_TIMEOUT` | `5`, `30`, `5` | Seconds a connection may idle between requests, stay silent mid-request, or take to finish a TLS handshake |
 | `CAIRN_MAX_FRESH_PER_IP` | `16` | Connections per address that have not yet sent a request (`0` for no limit) |
 | `CAIRN_CHECK_TIMEOUT`, `CAIRN_PREVIEW_LIMIT` | `30`, `30` | Seconds a quality check may run; check previews per person per ten minutes |
-| `ANTHROPIC_API_KEY` | none | Lets Claude write Ask Cairn's answers |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | none | Read by the Anthropic SDK. With the AI setting on **Auto** (the default), Claude is used only when one of these is set |
+| `CAIRN_AI` | `auto` | `off` or `0`: AI is off whatever the settings say; shown as locked in Settings → AI |
+| `CAIRN_AI_OFFLINE` | unset | `1`: never build a client; behaves as "No Anthropic credentials configured". For tests and air-gapped installs |
+| `CAIRN_AI_CAP_USD` | unset | Upper bound on the monthly budget: the budget in force is the lower of this and the setting |
+| `CAIRN_AI_EGRESS_MAX` | `metadata+samples` | `metadata`: sample values can never be sent |
+| `CAIRN_AI_USER_LIMIT` | `60` | Model calls per person per hour (`0` for no limit) |
+| `CAIRN_AI_DEV` | unset | `1`: enables the admin-only test route `POST /api/suggestions/dev` |
 | `HOST`, `PORT` | `127.0.0.1`, `8765` | The same as `--host` / `--port` |

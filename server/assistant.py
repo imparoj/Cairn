@@ -7,13 +7,11 @@ plain-language answer; otherwise Cairn writes the answer itself. Either way the
 facts (and links) come from the catalog, never from the model.
 """
 import json
-import os
 import re
 
 import access
+import ai
 from datetime import datetime, timedelta, timezone
-
-MODEL = 'claude-opus-5-5'
 
 INTENTS = [
     ('access', r"(who (all )?(has|have|can get) access|do i have access|have access to|what access do i have|\bmy (data )?access\b|\baccess (requests?|grants?|list)\b|which (data|tables?|assets?) can i (use|see|access)|who can (see|use|read|query))"),
@@ -338,37 +336,19 @@ def narrate(g, a, intent, f):
     return '\n\n'.join(out)
 
 
-def _claude(question, a, intent, facts_text, local):
-    """Optional: let Claude write the answer from the computed facts. Returns text or None."""
-    try:
-        import anthropic
-    except ImportError:
-        return None, 'Anthropic SDK not installed'
-    if not (os.environ.get('ANTHROPIC_API_KEY') or os.environ.get('ANTHROPIC_AUTH_TOKEN')):
-        return None, 'No Anthropic credentials configured'
-    try:
-        client = anthropic.Anthropic()
-        resp = client.beta.messages.create(
-            model=MODEL, max_tokens=2000,
-            betas=['server-side-fallback-2026-07-01'], fallbacks='default',
-            output_config={'effort': 'low'},
-            system=('You are the assistant inside Cairn, a data governance catalog. Answer the user\'s question using ONLY the facts '
-                    'provided, which were computed from the catalog\'s lineage, contracts, quality rules and ownership. Do not invent assets, '
-                    'people or numbers. Lead with the risk level, then the most important consequences, then who to contact and a next step. '
-                    'Use short paragraphs and **bold** for key names. Under 180 words.'),
-            messages=[{'role': 'user', 'content': f'Question: {question}\n\nAsset: {a["name"]} ({a["type"]})\nIntent: {LABEL[intent]}\n\nFacts:\n{facts_text}\n\n'
-                                                  f'Draft answer from Cairn\'s rules engine (you may rephrase and reorder it, but keep it accurate):\n{local}'}],
-        )
-    except anthropic.APIConnectionError:
-        return None, 'Could not reach the Anthropic API'
-    except anthropic.RateLimitError:
-        return None, 'Anthropic API rate limit reached'
-    except anthropic.APIStatusError as e:
-        return None, f'Anthropic API error {e.status_code}'
-    if resp.stop_reason == 'refusal':
-        return None, 'The model declined to answer'
-    text = ''.join(b.text for b in resp.content if b.type == 'text').strip()
-    return (text or None), None
+SYSTEM = ('You are the assistant inside Cairn, a data governance catalog. Answer the user\'s question using ONLY the facts provided, which were '
+          'computed from the catalog\'s lineage, contracts, quality rules and ownership. Do not invent assets, people or numbers. Lead with the risk '
+          'level, then the most important consequences, then who to contact and a next step. Use short paragraphs and **bold** for key names. Under 180 words.')
+
+
+def _claude(store, actor, question, a, intent, facts_text, local, asset_ids):
+    """Let Claude write the answer from the computed facts. Returns (text or None, note or None, model or None)."""
+    asset_line = ai.wrap_untrusted(f'{a["name"]} ({a["type"]})', 'asset')  # names are catalog text too
+    content = (f'Question: {question}\n\nAsset:\n{asset_line}\nIntent: {LABEL[intent]}\n\n'
+               f'Facts:\n{ai.wrap_untrusted(facts_text, "facts")}\n\n'
+               f'Draft answer from Cairn\'s rules engine (you may rephrase and reorder it, but keep it accurate):\n{ai.wrap_untrusted(local, "draft")}')
+    r = ai.complete(store, feature='ask', actor=actor, system=SYSTEM, messages=[{'role': 'user', 'content': content}], asset_ids=asset_ids)
+    return (r.text if r.ok else None), r.note, (r.model if r.ok else None)
 
 
 def tasks_answer(g, user):
@@ -497,7 +477,7 @@ def find_answer(g, store, question, types):
     return f'Found **{len(pool)}** {what}{flt}{about}.' + (' Showing the first 12.' if len(pool) > 12 else ''), {'results': [{'id': a['id'], 'hops': 0} for a in pool[:12]]}
 
 
-def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None, role='viewer'):
+def answer(store, question, asset_id=None, use_model=True, user_id=None, context_asset=None, role='viewer', actor=None):
     ws = store.collections(['assets', 'relations', 'users', 'rules', 'tasks', 'products', 'activity', 'teams', 'access', 'workflows'])
     names = access.access_run_names(ws['workflows'])
     ws['activity'] = [access.generic_activity(e, names) for e in ws['activity']]  # the same feed everyone sees: access events say only that access changed
@@ -535,10 +515,10 @@ def answer(store, question, asset_id=None, use_model=True, user_id=None, context
     source, note = 'cairn', None
     text = local
     if use_model and intent not in ('owner',):
-        brief = json.dumps({'facts': facts, 'names': {i: g.name(i) for i in [x['id'] for x in facts.get('impacted', []) + facts.get('upstream', [])] + [c['id'] for c in facts.get('contracts', [])]},
-                            'people': {p['id']: g.uname(p['id']) for p in facts.get('people', [])}}, default=str)[:12000]
-        ai, note = _claude(question, a, intent, brief, local)
-        if ai:
-            text, source = ai, MODEL
+        names = {i: g.name(i) for i in [x['id'] for x in facts.get('impacted', []) + facts.get('upstream', [])] + [c['id'] for c in facts.get('contracts', [])]}
+        brief = json.dumps({'facts': facts, 'names': names, 'people': {p['id']: g.uname(p['id']) for p in facts.get('people', [])}}, default=str)[:12000]
+        ai_text, note, model = _claude(store, actor, question, a, intent, brief, local, [a['id']] + list(names))
+        if ai_text:
+            text, source = ai_text, model
     return {'intent': intent, 'intentLabel': LABEL[intent], 'asset': a['id'], 'others': [t['id'] for t in targets[1:]], 'answer': text,
             'facts': facts, 'source': source, 'note': note}

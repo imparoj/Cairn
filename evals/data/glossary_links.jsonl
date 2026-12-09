@@ -1,0 +1,10 @@
+{"id": "gl-01", "asset": "crm.customers.customer_id", "term": "Customer", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address"]}
+{"id": "gl-02", "asset": "crm.customers", "term": "Customer", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address"]}
+{"id": "gl-03", "asset": "crm.customers.email", "term": "Email Address", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address"]}
+{"id": "gl-04", "asset": "analytics.dim_customer.email_hash", "term": "Email Address", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address"]}
+{"id": "gl-05", "asset": "crm.customers.date_of_birth", "term": "Date of Birth", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Date of Birth", "Email Address"]}
+{"id": "gl-06", "asset": "analytics.fact_sales.net_amount", "term": "Net Revenue", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address", "Net Revenue"]}
+{"id": "gl-07", "asset": "marts.revenue_monthly.net_revenue", "term": "Net Revenue", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address", "Net Revenue"]}
+{"id": "gl-08", "asset": "crm.orders", "term": "Order", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address", "Order"]}
+{"id": "gl-09", "asset": "Customer Churn Analysis", "term": "Churn Rate", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address"]}
+{"id": "gl-10", "asset": "Executive Revenue Dashboard", "term": "Net Revenue", "candidates": ["Active Customer", "Average Order Value", "Churn Rate", "Customer", "Email Address", "Net Revenue"]}

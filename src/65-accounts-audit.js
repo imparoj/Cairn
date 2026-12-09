@@ -2,7 +2,7 @@
   function settingsExtras() {
     return `${can('admin') && API.me.demoPasswordAccounts ? `<div class="notice" style="margin-top:16px"><div class="grow"><b>${API.me.demoPasswordAccounts} sign-in${API.me.demoPasswordAccounts === 1 ? '' : 's'} still use the published demo password.</b> Reset ${API.me.demoPasswordAccounts === 1 ? 'it' : 'them'} below, or disable the demo accounts, before anyone else uses Cairn.</div></div>` : ''}<section class="card" style="margin-top:16px"><div class="card-h"><h2>Sign-ins & roles</h2><button class="btn sm" data-act="add-account">+ Add sign-in</button></div><div id="acctList"><div class="empty">Loading…</div></div>
         <h4 style="margin-top:16px">What each role can do</h4>${Object.entries(ROLE_HELP).map(([k, v]) => `<div class="row"><span class="pill ${k === 'admin' ? 'info' : k === 'viewer' ? 'grey' : 'ok'}" style="min-width:64px;justify-content:center">${k[0].toUpperCase() + k.slice(1)}</span><span class="small muted grow">${esc(v)}</span></div>`).join('')}</section>
-      ${can('admin') ? slackCardHtml() : ''}<div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
+      ${can('admin') ? slackCardHtml() + aiCardHtml() : ''}<div class="grid-2">      <section class="card"><div class="card-h"><h2>Your API tokens</h2><button class="btn sm" data-act="token-new">+ New token</button></div>
         <p class="faint small" style="margin-top:-4px">Tokens let scripts and other tools use the Cairn API as you, with your role. See <code>docs/API.md</code> in the Cairn folder.</p><div id="tokenList"><div class="empty">Loading…</div></div></section>
       <section class="card"><div class="card-h"><h2>Backups</h2><button class="btn sm" data-act="backup-now">Back up now</button></div><div id="backupList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can see backups.')}</div></section>
       <section class="card"><div class="card-h"><h2>Audit log</h2><span class="faint small">Sign-ins, changes, scans and checks</span></div><div id="auditList">${can('admin') ? '<div class="empty">Loading…</div>' : empty('Only admins can view the audit log.')}</div></section></div>`;
@@ -33,6 +33,7 @@
     }
     loadBackups();
     loadAlertAdmin();
+    aiLoadSettings();
     Promise.all([api('GET', '/api/accounts'), api('GET', '/api/audit?limit=60')]).then(([ac, au]) => {
       ACC.list = ac.accounts;
       const el = $('#acctList');

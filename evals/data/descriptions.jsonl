@@ -1,0 +1,12 @@
+{"id": "desc-01", "asset": "Customer", "mustMention": ["customer"], "maxWords": 60}
+{"id": "desc-02", "asset": "Active Customer", "mustMention": ["active"], "maxWords": 60}
+{"id": "desc-03", "asset": "Email Address", "mustMention": ["email"], "maxWords": 60}
+{"id": "desc-04", "asset": "Date of Birth", "mustMention": ["date"], "maxWords": 60}
+{"id": "desc-05", "asset": "Customer Lifetime Value", "mustMention": ["customer"], "maxWords": 60}
+{"id": "desc-06", "asset": "Net Revenue", "mustMention": ["net"], "maxWords": 60}
+{"id": "desc-07", "asset": "Gross Margin", "mustMention": ["gross"], "maxWords": 60}
+{"id": "desc-08", "asset": "Order", "mustMention": ["order"], "maxWords": 60}
+{"id": "desc-09", "asset": "Churn Rate", "mustMention": ["churn"], "maxWords": 60}
+{"id": "desc-10", "asset": "Average Order Value", "mustMention": ["average"], "maxWords": 60}
+{"id": "desc-11", "asset": "crm.orders", "mustMention": ["orders"], "maxWords": 60}
+{"id": "desc-12", "asset": "Executive Revenue Dashboard", "mustMention": ["executive"], "maxWords": 60}

@@ -1,0 +1,15 @@
+{"id": "ask-01", "question": "What breaks if I drop analytics.fact_sales.net_amount?", "expect": {"intent": "drop", "asset": "analytics.fact_sales.net_amount", "risk": "High", "mustMention": ["marts.revenue_monthly"], "mustNotMention": []}}
+{"id": "ask-02", "question": "What breaks if I rename crm.customers.email?", "expect": {"intent": "rename", "asset": "crm.customers.email", "risk": "High", "mustMention": [], "mustNotMention": []}}
+{"id": "ask-03", "question": "What breaks if I change the type of analytics.fact_sales.net_amount?", "expect": {"intent": "type", "asset": "analytics.fact_sales.net_amount", "risk": "High", "mustMention": ["Executive Revenue Dashboard"], "mustNotMention": []}}
+{"id": "ask-04", "question": "What if I deprecate crm.orders?", "expect": {"intent": "deprecate", "asset": "crm.orders", "risk": "High", "mustMention": ["analytics.fact_sales"], "mustNotMention": []}}
+{"id": "ask-05", "question": "Where does marts.revenue_monthly.net_revenue come from?", "expect": {"intent": "upstream", "asset": "marts.revenue_monthly.net_revenue", "risk": null, "mustMention": ["analytics.fact_sales.net_amount"], "mustNotMention": []}}
+{"id": "ask-06", "question": "Where does analytics.dim_customer come from?", "expect": {"intent": "upstream", "asset": "analytics.dim_customer", "risk": null, "mustMention": ["staging.stg_customers"], "mustNotMention": []}}
+{"id": "ask-07", "question": "Who owns crm.customers?", "expect": {"intent": "owner", "asset": "crm.customers", "risk": null, "mustMention": [], "mustNotMention": []}}
+{"id": "ask-08", "question": "Who owns analytics.fact_sales?", "expect": {"intent": "owner", "asset": "analytics.fact_sales", "risk": null, "mustMention": [], "mustNotMention": []}}
+{"id": "ask-09", "question": "Is analytics.fact_sales reliable?", "expect": {"intent": "quality", "asset": "analytics.fact_sales", "risk": "High", "mustMention": [], "mustNotMention": []}}
+{"id": "ask-10", "question": "Is crm.orders healthy?", "expect": {"intent": "quality", "asset": "crm.orders", "risk": "High", "mustMention": [], "mustNotMention": []}}
+{"id": "ask-11", "question": "What is the personal data in crm.customers?", "expect": {"intent": "privacy", "asset": "crm.customers", "risk": "High", "mustMention": ["crm.customers.email"], "mustNotMention": []}}
+{"id": "ask-12", "question": "What breaks if I delete staging.stg_orders?", "expect": {"intent": "drop", "asset": "staging.stg_orders", "risk": "High", "mustMention": ["analytics.fact_sales"], "mustNotMention": []}}
+{"id": "ask-13", "question": "What breaks if I change crm.order_items?", "expect": {"intent": "change", "asset": "crm.order_items", "risk": "High", "mustMention": [], "mustNotMention": []}}
+{"id": "ask-14", "question": "Where does Executive Revenue Dashboard come from?", "expect": {"intent": "upstream", "asset": "Executive Revenue Dashboard", "risk": null, "mustMention": ["marts.revenue_monthly"], "mustNotMention": []}}
+{"id": "ask-15", "question": "What breaks if I drop crm.customers.customer_id?", "expect": {"intent": "drop", "asset": "crm.customers.customer_id", "risk": "Low", "mustMention": [], "mustNotMention": []}}

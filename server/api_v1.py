@@ -26,7 +26,7 @@ def summary(a, domains):
     return out
 
 
-def _bump(a, actor, changes):
+def _bump(a, actor, changes):  # shared: server/suggestions.py builds its version entries with this too
     a['version'] = round((a.get('version') or 0.1) + 0.1, 1)
     a['versions'] = (a.get('versions') or []) + [{'v': a['version'], 'at': now(), 'user': actor, 'changes': changes}]
     a['versions'] = a['versions'][-50:]

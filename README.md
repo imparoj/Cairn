@@ -62,7 +62,7 @@ Cairn is an independent project. It is not affiliated with Collibra or OpenMetad
 - Storage is a single SQLite file (`data/cairn.db`) on one server. That suits a team of tens of people; it is not built for hundreds of active users.
 - Connectors cover SQLite, folders of CSV files and PostgreSQL only. Lineage comes from SQL views and SQL model files, not from BI tools or orchestrators.
 - Access requests record and route decisions; Cairn does not grant database permissions itself.
-- Without the optional `anthropic` package and an API key, Ask Cairn writes plainer answers itself from the same catalog facts.
+- Without the optional `anthropic` package and a credential (`ANTHROPIC_API_KEY`, or `ant auth login` with Settings → AI set to On), Ask Cairn writes plainer answers itself from the same catalog facts.
 
 ## Demo sign-ins
 
@@ -94,7 +94,7 @@ The server checks the role on every change, and the app hides controls the role 
 
 | Install | What it adds |
 |---|---|
-| `pip install anthropic`, then set `ANTHROPIC_API_KEY` | Claude (`claude-opus-5-5`) writes Ask Cairn's answers, working only from facts Cairn computes from the catalog |
+| `pip install anthropic`, then set `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`), or run `ant auth login` as the user that runs Cairn and choose **On** in Settings → AI | Claude (`claude-opus-5-5`) writes Ask Cairn's answers, working only from facts Cairn computes from the catalog |
 | `pip install psycopg2-binary` | The PostgreSQL connector |
 
 ## Running it for your team

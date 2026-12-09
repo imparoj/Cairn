@@ -35,6 +35,21 @@ Tokens stop working when they are revoked, or when their sign-in is disabled. Tr
 
 Errors come back as `{"error": "…"}` with status 400 (bad input), 401 (missing or revoked token), 403 (role too low) or 404 (not found).
 
+## AI and suggestion routes
+
+These sit under `/api`, not `/api/v1`, and accept the same bearer token (a token that accepts a suggestion acts with its owner's sign-in and role). Errors use the same `{"error": "…"}` shape.
+
+| Method and path | What it does | Role |
+|---|---|---|
+| `GET /api/ai/settings` | `{settings, effective, locks, models, features, status, usage, userLimitPerHour}`. `settings.enabled` is `auto`, `on` or `off`. | Admin |
+| `POST /api/ai/settings` | A partial patch: `enabled`, `egress` (`metadata` or `metadata+samples`), `monthlyCapUsd` (0 to 100000), `features: {ask: {enabled, model}}`. Returns the settings body; 400 for an invalid value. | Admin |
+| `GET /api/ai/calls?limit=100&before=<id>` | `{calls, usage}`, newest first | Admin |
+| `POST /api/ai/test` | Makes one tiny request: `{ok, outcome, model, note, costUsd}` | Admin |
+| `GET /api/suggestions?status=pending&asset=&limit=50&offset=0` | `{total, offset, limit, suggestions}`. `status`: `pending`, `accepted`, `rejected`, `superseded` or `all`. | Editor |
+| `GET /api/suggestions/count` | `{pending, capped}`; viewers get 0 | Any |
+| `POST /api/suggestions/decide` | Body `{"decisions": [{"id", "action": "accept"\|"reject", "value"?, "reason"?}]}` (1 to 100). Returns a `results` entry per item (`accepted`, `unchanged`, `rejected`, `stale`, `denied`, `not_found`, `already_decided`, `invalid`) and the counts. Accepting applies the change as the caller and is checked like a manual edit. | Editor |
+| `POST /api/suggestions/dev` | Creates a test suggestion `{assetId, field, proposed, rationale?, confidence?}`; 404 unless the server has `CAIRN_AI_DEV=1`. Always stored with model `dev`. | Admin |
+
 ## Examples
 
 Update a table's description and tier:

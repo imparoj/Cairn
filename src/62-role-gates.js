@@ -8,6 +8,8 @@
     'model-type': 'admin', 'model-rel': 'admin', 'model-wf': 'admin', 'model-type-del': 'admin', 'model-rel-del': 'admin', 'model-wf-del': 'admin', 'model-wf-toggle': 'admin', 'request-cert': 'editor',
     'add-account': 'admin', 'backup-now': 'admin', 'acct-active': 'admin', 'acct-pw': 'admin', 'set-tier': 'editor', 'acct-role': 'admin',
     'team-new': 'steward', 'team-edit': 'steward', 'team-del': 'steward', 'team-lead-toggle': 'steward', 'bulk-do': 'editor', 'bulk-toggle': 'editor', 'bulk-page': 'editor', 'bulk-all': 'editor', 'bulk-undo': 'editor',
+    'sugg-accept': 'editor', 'sugg-reject': 'editor', 'sugg-edit': 'editor', 'sugg-bulk-accept': 'editor', 'sugg-bulk-reject': 'editor', 'sugg-toggle': 'editor', 'sugg-page': 'editor',
+    'ai-save': 'admin', 'ai-test': 'admin', 'ai-egress': 'admin',
     'slack-add': 'admin', 'slack-edit': 'admin', 'slack-test': 'admin', 'slack-del': 'admin', 'slack-active': 'admin', 'mail-preview': 'admin',
   };
   function allowed(el) {

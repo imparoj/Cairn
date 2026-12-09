@@ -3,7 +3,7 @@
   python3 server/server.py [--port 8765] [--host 127.0.0.1]
 
 Python 3.9+ standard library only. Optional: `pip install anthropic` (Ask Cairn
-answers written by Claude), `pip install psycopg2-binary` (PostgreSQL connector).
+answers written by Claude; set ANTHROPIC_API_KEY, or run `ant auth login` and switch Claude on in Settings → AI), `pip install psycopg2-binary` (PostgreSQL connector).
 """
 import argparse
 import hmac
@@ -29,12 +29,14 @@ sys.path.insert(0, os.path.join(ROOT, 'demo'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
 import access  # noqa: E402
+import ai  # noqa: E402
 import alerts  # noqa: E402
 import api_v1  # noqa: E402
 import assistant  # noqa: E402
 import build  # noqa: E402
 import sources  # noqa: E402
 import sso  # noqa: E402
+import suggestions  # noqa: E402
 import validate  # noqa: E402
 from store import COLLECTIONS, ROLES, ROLE_LABEL, LoginGuard, RateLimiter, Store, new_id, now  # noqa: E402
 from validate import FREE_ID_COLLECTIONS, ID_PATTERN  # noqa: E402
@@ -684,6 +686,15 @@ def _check_relation(r, memo):
         t = types.get(r.get(side))
         if allowed and t and t not in allowed:
             raise Denied(f'“{rt["fwd"]}” only connects {" or ".join(rt.get("from") or ["any type"])} to {" or ".join(rt.get("to") or ["any type"])}')
+
+
+def permission_error(acct, changes, current):
+    """check_changes as a message (or None), for code that wants to ask without handling the exception."""
+    try:
+        check_changes(acct, changes, current)
+    except Denied as e:
+        return str(e)
+    return None
 
 
 def check_changes(acct, changes, current):
@@ -1368,12 +1379,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if p == '/api/tokens' or p.startswith('/api/tokens/'):
             return self.api_tokens(verb, p, a, data)
+        if p == '/api/ai' or p.startswith('/api/ai/'):
+            code, body = ai.handle(store, a, verb, [x for x in p.split('/') if x][2:], q, data or {})
+            return self.send(code, body)
+        if p == '/api/suggestions' or p.startswith('/api/suggestions/'):
+            code, body = suggestions.handle(store, permission_error, a, verb, [x for x in p.split('/') if x][2:], q, data or {},
+                                            dev=os.environ.get('CAIRN_AI_DEV') == '1')
+            return self.send(code, body)
         me = {'account': a['id'], 'user': a['user_id'], 'email': a['email'], 'role': a['role'], 'roleLabel': ROLE_LABEL[a['role']]}
         if verb == 'GET' and p == '/api/me':
             extra = {'demoPassword': a['id'] in DEMO_PW_IN_USE}
+            ai_status = ai.public_status(store)
             if a['role'] == 'admin':
                 extra['demoPasswordAccounts'] = len(DEMO_PW_IN_USE)
-            return self.send(200, dict(me, empty=not store.seeded(), demo=DEMO, assistantModel=assistant.MODEL, viaToken=bool(self.bearer()), **extra))
+            return self.send(200, dict(me, empty=not store.seeded(), demo=DEMO, assistantModel=ai_status['askModel'], ai=ai_status, viaToken=bool(self.bearer()), **extra))
         if verb == 'POST' and p == '/api/me/password':
             cur, new = data.get('current') or '', data.get('password') or ''
             if not store.check_login(a['email'], cur):
@@ -1440,6 +1459,7 @@ class Handler(BaseHTTPRequestHandler):
                 ensure_metamodel()
                 ensure_teams_and_access()
                 rev = store.rev()
+                suggestions.supersede_all_pending(store, 'the workspace was replaced')
                 store.audit(a['email'], 'workspace.import', '', f'{len(ws["assets"])} assets')
                 return self.send(200, {'ok': True, 'rev': rev, 'warnings': warnings[:20]})
             self.safety_backup('pre-reset', a)
@@ -1450,12 +1470,14 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('DELETE FROM search')
                     c.execute("DELETE FROM meta WHERE k IN ('rev','seq')")
                 access.reset_flags(store)
+            suggestions.supersede_all_pending(store, 'the workspace was replaced')
             store.audit(a['email'], 'workspace.reset')
             return self.send(200, {'ok': True, 'empty': True})
         if verb == 'GET' and p == '/api/search':
             return self.send(200, {'hits': store.search(q.get('q', ''), self.qint(q, 'limit', 40, 1, 200))})
         if verb == 'POST' and p == '/api/assistant':
-            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True), a['user_id'], data.get('contextAsset'), a['role'])
+            res = assistant.answer(store, data.get('question', ''), data.get('assetId'), data.get('useModel', True), a['user_id'], data.get('contextAsset'), a['role'],
+                                   actor={'user_id': a['user_id'], 'email': a['email']})
             store.audit(a['email'], 'assistant.ask', res.get('asset') or '', (data.get('question') or '')[:200])
             return self.send(200, res)
         if verb == 'POST' and p == '/api/quality/run':

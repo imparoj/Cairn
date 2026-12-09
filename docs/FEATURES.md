@@ -29,7 +29,7 @@ Besides impact, lineage, ownership, quality and privacy, Ask Cairn answers "What
 - tiers and certifications
 - owners
 
-With `pip install anthropic` and `ANTHROPIC_API_KEY` set, Claude (`claude-opus-5-5`) writes the answers. It works only from facts Cairn computes from the catalog. Without the package or the key, Cairn writes the answers itself from the same facts.
+With `pip install anthropic` and a credential (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or `ant auth login` with Settings → AI set to On), Claude writes the answers. It works only from facts Cairn computes from the catalog. Without the package or a credential, Cairn writes the answers itself from the same facts. Admins can turn it off, pick the model and set a monthly budget in Settings → AI.
 
 ![Workspace overview](screenshots/overview.jpg)
 
@@ -132,6 +132,22 @@ Sign-ins, failed sign-ins, changes, refused changes, scans and checks are record
 
 It then builds the warehouse by running the SQL in `demo/models/`. To rebuild the warehouse and rescan it, use **Run demo pipeline** on the `edw` source; this brings the freshness checks back to current. To rebuild everything, run `python3 demo/build_demo.py`.
 
+## AI settings and usage
+
+Admins find **Settings → AI**. It shows whether Claude is available on the server and lets you choose Auto, On or Off, what Claude may see (catalog metadata only, or metadata plus a few sample values that are never taken from personal or sensitive data), a monthly budget in dollars, and which model each feature uses. A usage line shows this month's spend, and **Recent calls** lists the last requests with person, model, tokens, cost and outcome. **Test connection** makes one tiny request. Each person is limited to 60 model calls an hour; past that, Ask answers on its own. Values forced by the server's environment show as locked.
+
+## AI suggestions
+
+A suggestion is a change Claude proposed: a description, one added classification, or a link to a business term. Suggestions sit in **AI suggestions** (Editor and above). A person sees a pending suggestion only if they could make that edit themselves. Viewers don't see the inbox.
+
+- **Accept** applies the change in your name, with your permissions, exactly as if you had typed it; it shows in the asset's history under you.
+- **Edit…** lets you change the value, then accepts your version.
+- **Reject** keeps the catalog as it is. Accept or reject one at a time, or select many (up to 100) and decide together; accepting more than five at once writes one summary entry in the activity feed.
+- A suggestion whose target changed since it was made (someone edited the description, the label is already there, the asset is gone) is set aside and never applied.
+- Decided suggestions are kept and can't be changed. Stewards and admins see all of them; others see the ones they decided. Replacing the workspace (import or reset) sets pending ones aside.
+
+In this release nothing creates suggestions except a test route: with `CAIRN_AI_DEV=1`, an admin can `POST /api/suggestions/dev`, and the result is labelled "Test suggestion".
+
 ## Tests
 
 The tests start real servers on free ports with throwaway data folders. They cover:
@@ -146,3 +162,5 @@ The tests start real servers on free ports with throwaway data folders. They cov
 - the PostgreSQL connector, when `CAIRN_TEST_PG` points at a live database (see [DEPLOY.md](DEPLOY.md#7-connect-your-databases))
 
 They need Python 3.9+. Node is needed for the end-to-end tests and openssl for the HTTPS test; tests skip themselves when either is missing.
+
+The `evals/` folder holds scoring sets for AI features. It calls the real API, so it is never run in CI; see `evals/README.md`.
