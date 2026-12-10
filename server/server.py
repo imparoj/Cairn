@@ -17,6 +17,7 @@ import ssl
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -129,8 +130,50 @@ def _changed_keys(old, new):
 
 def _memo(memo, key, fn):
     if key not in memo:
-        memo[key] = fn()
+        shared = _shared_cache(memo) if key in STORE_READS else None
+        if shared is None:
+            memo[key] = fn()
+        else:
+            if key not in shared:
+                shared[key] = fn()
+            memo[key] = shared[key]
     return memo[key]
+
+
+# What check_changes reads from the store, by memo key. Inside shared_reads() these reads are kept between calls (one request asking
+# about many batches, like the suggestions inbox), and all of them are dropped as soon as anything is committed to the database by any
+# connection (SQLite's data_version): an item, an account's role, a reset that winds the revision back. So a kept read is never older
+# than the last commit before the check_changes call that uses it, as with a fresh read. check_changes still decides every batch.
+STORE_READS = frozenset({'tasks', 'routing', 'reltypes', 'asset_types', 'store_team_ids', 'sensitive'})
+_READS = threading.local()
+
+
+@contextmanager
+def shared_reads():
+    """Within this block (one request, one thread), check_changes reuses what it read from the store across calls while the database
+    is unchanged."""
+    if getattr(_READS, 'cache', None) is not None:
+        yield
+        return
+    _READS.cache, _READS.conn = {}, store.raw()  # only ever reads, and outside a transaction: data_version counts every other commit
+    try:
+        yield
+    finally:
+        _READS.conn.close()
+        _READS.cache = _READS.conn = None
+
+
+def _shared_cache(memo):
+    """The request's shared read cache, checked once per check_changes call (None outside shared_reads())."""
+    if '__shared' not in memo:
+        cache = getattr(_READS, 'cache', None)
+        if cache is not None:
+            ver = _READS.conn.execute('PRAGMA data_version').fetchone()[0]  # read before anything is loaded under it
+            if cache.get('__ver') != ver:
+                cache.clear()
+                cache['__ver'] = ver
+        memo['__shared'] = cache
+    return memo['__shared']
 
 
 def _open_tasks(memo):
@@ -183,15 +226,38 @@ def _routing(memo):
     return _memo(memo, 'routing', load)
 
 
-def _sensitive_target(asset_id, column=None):
-    """Is what a check on this asset looks at personal or sensitive data? The same rule as the privacy step of an access request:
-    the asset, what it contains and what it sits inside are classified PII or Sensitive, or a scan found personal data in them."""
-    ws = store.collections(['assets', 'relations'])
-    contains = {}
-    for r in ws['relations']:
-        if r.get('type') == 'contains':
-            contains.setdefault(r.get('source'), []).append(r.get('target'))
-    return access.target_sensitive(asset_id, {a['id']: a for a in ws['assets']}, contains)
+def _sensitivity_index(memo):
+    """(assets by id, contains by source id, containers by target id, memoised answers), read once per batch (or per request, inside
+    shared_reads())."""
+    def load():
+        ws = store.collections(['assets', 'relations'])
+        contains, parents = {}, {}
+        for r in ws['relations']:
+            if r.get('type') == 'contains':
+                contains.setdefault(r.get('source'), []).append(r.get('target'))
+                parents.setdefault(r.get('target'), []).append(r.get('source'))
+        return {a['id']: a for a in ws['assets']}, contains, parents, {}
+    return _memo({} if memo is None else memo, 'sensitive', load)
+
+
+def _sensitive_target(asset_id, memo=None):
+    """Is this asset personal or sensitive data? The same rule as the privacy step of an access request: the asset, what it contains
+    and what it sits inside are classified PII or Sensitive, or a scan found personal data in them."""
+    assets, contains, _, known = _sensitivity_index(memo)
+    if asset_id not in known:
+        known[asset_id] = access.target_sensitive(asset_id, assets, contains)
+    return known[asset_id]
+
+
+def _columns_read(asset_id, column, memo=None):
+    """access.columns_read on this batch's (or request's) read of the catalog."""
+    assets, contains, parents, _ = _sensitivity_index(memo)
+    return access.columns_read(asset_id, column, assets, contains, parents)
+
+
+def _check_reads_personal(asset_id, column, memo=None):
+    """Does a value check on this asset (reading `column`, if named) look at personal or sensitive data?"""
+    return _sensitive_target(asset_id, memo) or any(_sensitive_target(x, memo) for x in _columns_read(asset_id, column, memo))
 
 
 def _run_of(acc):
@@ -653,15 +719,21 @@ def _check_versions(acct, old, item):
 NON_REVEALING_CHECKS = ('not_null', 'unique', 'freshness', 'row_count')  # counts that say nothing about what a value is
 
 
-def _check_rule(acct, item, old):
+def _check_rule(acct, item, old, memo=None):
     chk = item.get('check')
     changed = old is None or (old.get('check') or {}) != (chk or {}) or old.get('assetId') != item.get('assetId')
     if isinstance(chk, dict) and chk.get('kind') == 'sql' and not _role_ok(acct, 'steward') and changed:
         raise Denied('Custom SQL checks can be created or changed by stewards and admins only')
+    column = chk.get('column') if isinstance(chk, dict) and isinstance(chk.get('column'), str) else None
     if isinstance(chk, dict) and chk.get('kind') not in NON_REVEALING_CHECKS and changed and not _role_ok(acct, 'steward') \
-            and _sensitive_target(item.get('assetId')):
+            and _check_reads_personal(item.get('assetId'), column, memo):
         # a pattern, range or list of values run again and again tells you what the values are, even if you only see the pass rate
         raise Denied('This check looks at the values of personal or sensitive data. Ask a steward to add value checks on personal data.')
+    if isinstance(chk, dict) and chk.get('kind') == 'freshness' and changed and not _role_ok(acct, 'steward') \
+            and any(_sensitive_target(x, memo) for x in _columns_read(item.get('assetId'), column, memo)):
+        # its result says how old the newest value of the column it reads is (a named column, or the column the rule is on): on a date
+        # of birth, say, that is a value. A table's freshness with no column named reads its load time, which stays open to editors.
+        raise Denied('This freshness check looks at a personal or sensitive column. Ask a steward to add value checks on personal data.')
 
 
 def _check_contains_change(acct, old, memo):
@@ -704,7 +776,8 @@ def check_changes(acct, changes, current):
     me, role = acct['user_id'], acct['role']
     label = ROLE_LABEL[role]
     memo = {}  # whatever a batch needs from the store is read once, however many items it has
-    team_ids = lambda: _memo(memo, 'team_ids', lambda: {x['id'] for x in store.collections(['teams'])['teams']} | set(_batch_index(memo, changes, 'teams')))
+    team_ids = lambda: _memo(memo, 'team_ids', lambda: _memo(memo, 'store_team_ids', lambda: {x['id'] for x in store.collections(['teams'])['teams']})
+                             | set(_batch_index(memo, changes, 'teams')))
     for coll, ch in changes.items():
         if coll not in COLLECTIONS:
             raise Denied(f'Unknown collection “{coll}”')
@@ -833,7 +906,7 @@ def check_changes(acct, changes, current):
                 if coll == 'relations' and old is not None and any(item.get(k) != old.get(k) for k in ('type', 'source', 'target')):
                     _check_contains_change(acct, old, memo)
                 if coll == 'rules':
-                    _check_rule(acct, item, old)
+                    _check_rule(acct, item, old, memo)
         for iid in ch.get('delete', []):
             old = (olds.get(str(iid)) or (None, None, None))[1]
             if coll == 'activity':
@@ -913,6 +986,21 @@ def starter_workspace(user_id):
     access.seed_workflow(store, d2, allow_empty=True)
     store.mark_seeded()
     store.audit(user_id, 'workspace.start', '', 'empty starter workspace')
+
+
+WORKSPACE_REPLACED = 'the workspace was replaced'
+
+
+def replace_and_set_aside(replace):
+    """Reset and import: replace() swaps the workspace; then open AI runs are marked discard (first: from then on no batch result makes
+    a suggestion) and pending suggestions are set aside, all under one hold of the store lock, so no suggestion about the old workspace
+    can be written in between. Asking Anthropic to cancel the runs is a network call, made after the lock is released."""
+    with store.lock:
+        out = replace()
+        jobs = ai_jobs.discard_open(store, WORKSPACE_REPLACED)
+        suggestions.supersede_all_pending(store, WORKSPACE_REPLACED)
+    ai_jobs.cancel_remote(store, jobs, WORKSPACE_REPLACED)
+    return out
 
 
 def scheduler_loop():
@@ -1395,8 +1483,9 @@ class Handler(BaseHTTPRequestHandler):
             code, body = ai.handle(store, a, verb, [x for x in p.split('/') if x][2:], q, data or {})
             return self.send(code, body)
         if p == '/api/suggestions' or p.startswith('/api/suggestions/'):
-            code, body = suggestions.handle(store, permission_error, a, verb, [x for x in p.split('/') if x][2:], q, data or {},
-                                            dev=os.environ.get('CAIRN_AI_DEV') == '1')
+            with shared_reads():  # one dry run per suggestion: what check_changes reads from the store is read once per request
+                code, body = suggestions.handle(store, permission_error, a, verb, [x for x in p.split('/') if x][2:], q, data or {},
+                                                dev=os.environ.get('CAIRN_AI_DEV') == '1')
             return self.send(code, body)
         me = {'account': a['id'], 'user': a['user_id'], 'email': a['email'], 'role': a['role'], 'roleLabel': ROLE_LABEL[a['role']]}
         if verb == 'GET' and p == '/api/me':
@@ -1430,7 +1519,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'workspace': ws, 'rev': rev, 'revs': revs, 'roles': roles_by_user()})
         if verb == 'GET' and p == '/api/changes':
             ch, rev, revs = store.changes_since(self.qint(q, 'since', 0, 0), a['user_id'], a['role'])  # the store hides what this person may not see
-            return self.send(200, {'changes': ch, 'rev': rev, 'revs': revs})
+            body = {'changes': ch, 'rev': rev, 'revs': revs}
+            if _role_ok(a, 'editor'):  # cheap: when it changes, the page asks for its count of waiting suggestions again
+                body['suggestions'] = suggestions.version(store)
+            return self.send(200, body)
         if verb == 'POST' and p == '/api/sync':
             return self.sync(a, data)
         if verb == 'POST' and p == '/api/bootstrap':
@@ -1465,26 +1557,24 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.err(400, str(e))
                 self.safety_backup('pre-import', a)
-                rev = store.replace_workspace(ws, a['user_id'])
+                replace_and_set_aside(lambda: store.replace_workspace(ws, a['user_id']))
                 store.mark_seeded()
                 access.reset_flags(store)  # an imported workspace is seeded as if it were new
                 ensure_metamodel()
                 ensure_teams_and_access()
                 rev = store.rev()
-                ai_jobs.cancel_all(store, 'the workspace was replaced')  # first: from here on, no batch result makes a suggestion
-                suggestions.supersede_all_pending(store, 'the workspace was replaced')  # then clear any made in the meantime
                 store.audit(a['email'], 'workspace.import', '', f'{len(ws["assets"])} assets')
                 return self.send(200, {'ok': True, 'rev': rev, 'warnings': warnings[:20]})
             self.safety_backup('pre-reset', a)
-            with store.lock:
+
+            def empty():
                 store.clear_seeded()  # the next load of the workspace needs an admin again
                 with store.db() as c:
                     c.execute('DELETE FROM items')
                     c.execute('DELETE FROM search')
                     c.execute("DELETE FROM meta WHERE k IN ('rev','seq')")
                 access.reset_flags(store)
-            ai_jobs.cancel_all(store, 'the workspace was replaced')  # first: from here on, no batch result makes a suggestion
-            suggestions.supersede_all_pending(store, 'the workspace was replaced')  # then clear any made in the meantime
+            replace_and_set_aside(empty)
             store.audit(a['email'], 'workspace.reset')
             return self.send(200, {'ok': True, 'empty': True})
         if verb == 'GET' and p == '/api/search':
@@ -1634,7 +1724,8 @@ class Handler(BaseHTTPRequestHandler):
             spec['column'] = column
         try:
             a0 = assets.get(rule['assetId']) or {}
-            sens = _sensitive_target(rule['assetId'], spec.get('column') or column) or bool(sources.SENSITIVE_NAME.search(spec.get('column') or ''))
+            col = spec.get('column') if isinstance(spec.get('column'), str) else None
+            sens = _check_reads_personal(rule['assetId'], col) or bool(sources.SENSITIVE_NAME.search(col or ''))
             if sens and not _role_ok(acct, 'steward'):
                 return self.err(403, 'This check looks at personal or sensitive data, and even counts can give values away. A steward or admin can preview it; you can still save it.')
             src = sources.open_source(conn, ROOT)

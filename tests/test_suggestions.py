@@ -5,8 +5,10 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
 import unittest
 import uuid
+from unittest import mock
 
 import helpers
 from helpers import Client, bootstrapped_server, seed_workspace, temp_store
@@ -117,10 +119,173 @@ class InProcess(unittest.TestCase):
         self.assertEqual(seen[0][0], 'u4')
         self.assertEqual(seen[0][1]['assets']['upsert'][0]['versions'][-1]['user'], 'u4')
 
+    def test_runs_are_discarded_and_suggestions_set_aside_in_the_same_hold_of_the_lock(self):
+        # /api/reset and /api/import both go through server.replace_and_set_aside
+        st = self.store
+        mk(st)
+        seen = []
+        real_discard, real_supersede = server.ai_jobs.discard_open, suggestions.supersede_all_pending
+
+        def replace():
+            seen.append(('replace', st.lock._is_owned()))
+            return st.replace_workspace(seed_workspace(), 'u1')
+
+        def discard(*a):
+            seen.append(('discard', st.lock._is_owned()))
+            return real_discard(*a)
+
+        def supersede(*a):
+            seen.append(('supersede', st.lock._is_owned()))
+            return real_supersede(*a)
+        with mock.patch.object(server.ai_jobs, 'discard_open', discard), mock.patch.object(suggestions, 'supersede_all_pending', supersede), \
+                mock.patch.object(server.ai_jobs, 'cancel_remote', lambda *a: seen.append(('remote', st.lock._is_owned()))):
+            server.replace_and_set_aside(replace)
+        self.assertEqual(seen, [('replace', True), ('discard', True), ('supersede', True), ('remote', False)])
+        self.assertEqual([r['status'] for r in self.rows()], ['superseded'])
+
+    def test_shared_reads_drop_what_they_kept_on_any_commit(self):
+        # check_changes decides permissions from these reads; inside one request they are kept between calls, but never past a change
+        aid = self.store.create_account('u9', 'nine@harbor.example', 'a long test password', 'editor')
+        with server.shared_reads():
+            self.assertEqual(server._routing({})['roles'].get('u9'), 'editor')
+            self.store.update_account(aid, role='steward')  # an account's role is not a workspace item: the revision does not move
+            self.assertEqual(server._routing({})['roles'].get('u9'), 'steward')
+            self.assertFalse(server._sensitive_target('c_cid'))
+            with self.store.db() as c:  # a change the revision does not show (as after a reset winds it back to where it was)
+                c.execute("""UPDATE items SET data = json_set(data, '$.classifications', json('["PII"]')) WHERE coll = 'assets' AND id = 'c_cid'""")
+            self.assertTrue(server._sensitive_target('c_cid'))
+            self.assertTrue(server._check_reads_personal('c_dob', 'customer_id'), 'a check on one column that reads another')
+            seen = []
+            t = threading.Thread(target=lambda: seen.append(getattr(server._READS, 'cache', None)))
+            t.start()
+            t.join()
+            self.assertEqual(seen, [None], 'another thread never shares this request’s reads')
+        with self.assertRaises(RuntimeError), server.shared_reads():
+            server._routing({})
+            raise RuntimeError('boom')
+        self.assertIsNone(server._READS.cache, 'cleared on the way out, also after an error')
+
     def test_classifications_constant_matches_the_app(self):
         js = open(os.path.join(helpers.ROOT, 'src', '10-constants.js'), encoding='utf-8').read()
         m = re.search(r'const CLASSIFICATIONS = \[([^\]]*)\]', js)
         self.assertEqual(tuple(re.findall(r"'([^']+)'", m.group(1))), suggestions.CLASSIFICATIONS)
+
+
+MARCUS = {'id': 'ac_marcus', 'user_id': 'u2', 'email': 'marcus@harbor.example', 'role': 'steward'}
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is needed to build the demo workspace')
+class LargeInbox(unittest.TestCase):
+    """About 1000 pending suggestions on a workspace of about 1000 assets: listing, counting and bulk deciding must scale."""
+    TABLES = 250
+
+    def setUp(self):
+        self.store, clean = temp_store()
+        self.addCleanup(clean)
+        ws = seed_workspace()
+        for i in range(self.TABLES):
+            tid = f'tb_big{i}'
+            ws['assets'].append({'id': tid, 'name': f'big.t{i}', 'type': 'Table', 'domainId': 'dm_dictionary', 'status': 'Candidate',
+                                 'classifications': ['PII'] if i % 5 == 0 else [], 'source': {'conn': 'cn_demo', 'table': f't{i}'}})
+            for j in range(3):
+                cid = f'c_big{i}_{j}'
+                ws['assets'].append({'id': cid, 'name': f'big.t{i}.c{j}', 'type': 'Column', 'domainId': 'dm_dictionary', 'status': 'Candidate',
+                                     'classifications': [], 'source': {'conn': 'cn_demo', 'table': f't{i}', 'column': f'c{j}'}})
+                ws['relations'].append({'id': f'rl_big{i}_{j}', 'type': 'contains', 'source': tid, 'target': cid})
+        self.store.replace_workspace(ws, 'u1')
+        self._old_store, server.store = getattr(server, 'store', None), self.store
+        self.addCleanup(setattr, server, 'store', self._old_store)
+        snap = suggestions._load(self.store)
+        with self.store.lock, self.store.db() as c:
+            for i in range(self.TABLES):
+                for aid, field, val in ((f'c_big{i}_0', 'description', f'Column zero of table {i}.'),
+                                        (f'c_big{i}_1', 'rule', {'name': f'Shape {i}', 'dimension': 'Validity', 'threshold': 95, 'check': {'kind': 'regex', 'pattern': '^[a-z]+$'}}),
+                                        (f'c_big{i}_2', 'classifications', 'Confidential'),
+                                        (f'tb_big{i}', 'rule', {'name': f'Fresh {i}', 'dimension': 'Timeliness', 'threshold': 95,
+                                                                'check': {'kind': 'freshness', 'hours': 24, 'column': 'c0'}})):
+                    self.assertIsNotNone(suggestions.create(self.store, feature='rules', asset_id=aid, field=field, proposed=val, model='m', c=c, ws=snap))
+
+    def count_reads(self):
+        calls = []
+        real = self.store.collections
+        def spy(names):
+            calls.append(tuple(names))
+            return real(names)
+        return calls, mock.patch.object(self.store, 'collections', spy)
+
+    def test_listing_1000_pending_reads_the_workspace_once_and_shows_the_same_set(self):
+        rows = suggestions._select(self.store, 'pending')
+        self.assertEqual(len(rows), 4 * self.TABLES)
+        for acct, hidden in ((TOM, 2 * self.TABLES // 5), (MARCUS, 0)):  # an editor can't see value or freshness checks on the PII tables
+            with self.subTest(role=acct['role']):
+                before = [v['id'] for v in suggestions.visible(self.store, server.permission_error, acct, rows)]  # one fresh check per row, as before
+                self.assertEqual(len(before), len(rows) - hidden)
+                calls, spy = self.count_reads()
+                with spy, server.shared_reads():
+                    t = time.time()
+                    code, body = suggestions.handle(self.store, server.permission_error, acct, 'GET', [], {'limit': '200'}, {})
+                    took = time.time() - t
+                self.assertEqual(code, 200)
+                self.assertEqual(body['total'], len(before))
+                self.assertEqual([v['id'] for v in body['suggestions']], before[:200])
+                with server.shared_reads():
+                    self.assertEqual([v['id'] for v in suggestions.visible(self.store, server.permission_error, acct, rows)], before)
+                self.assertLessEqual(len(calls), 3, 'what check_changes needs from the store is read once per request, not once per row')
+                self.assertLess(took, 0.75, f'listing {len(rows)} suggestions took {took:.2f}s')
+
+    def test_count_is_remembered_until_something_changes(self):
+        dry = []
+        real = suggestions._dry_run
+        def spy(*a):
+            dry.append(1)
+            return real(*a)
+        with mock.patch.object(suggestions, '_dry_run', spy):
+            first = suggestions.count_pending(self.store, server.permission_error, TOM)
+            n = len(dry)
+            self.assertGreater(n, 0)
+            t = time.time()
+            for _ in range(20):  # the badge's poll
+                self.assertEqual(suggestions.count_pending(self.store, server.permission_error, TOM), first)
+            self.assertLess(time.time() - t, 0.5)
+            self.assertEqual(len(dry), n, 'asking again with nothing changed runs no dry run')
+            v = suggestions.version(self.store)
+            row = suggestions._select(self.store, 'pending', asset='c_big1_0')[0]
+            suggestions.decide(self.store, server.permission_error, TOM, [{'id': row['id'], 'action': 'reject'}])
+            self.assertNotEqual(suggestions.version(self.store), v)
+            suggestions.count_pending(self.store, server.permission_error, TOM)
+            self.assertGreater(len(dry), n, 'a decision makes the next count fresh')
+            n = len(dry)
+            a = self.store.get('assets', 'c_big2_1')
+            self.store.write({'assets': {'upsert': [dict(a, classifications=['PII'])]}}, 'u1')
+            self.assertEqual(suggestions.count_pending(self.store, server.permission_error, TOM), (500, True))
+            self.assertGreater(len(dry), n, 'a workspace change makes the next count fresh')
+
+    def test_bulk_decide_loads_the_workspace_once(self):
+        loads = []
+        real = suggestions._load
+        def spy(*a, **k):
+            loads.append(1)
+            return real(*a, **k)
+        ids = [r['id'] for r in suggestions._select(self.store, 'pending') if r['field'] in ('description', 'classifications')][:suggestions.DECIDE_MAX]
+        with mock.patch.object(suggestions, '_load', spy), server.shared_reads():
+            t = time.time()
+            res = suggestions.decide(self.store, server.permission_error, TOM, [{'id': i, 'action': 'accept'} for i in ids])
+            took = time.time() - t
+        self.assertEqual({r['result'] for r in res}, {'accepted'})
+        self.assertEqual(len(loads), 1)
+        self.assertLess(took, 5.0)
+
+    def test_bulk_decide_sees_its_own_changes(self):
+        # Accepting PII on a column makes it personal data, so a value check on it that comes later in the same request needs a steward.
+        aid = 'c_big1_1'
+        rule = suggestions._select(self.store, 'pending', asset=aid)[0]
+        label = suggestions.create(self.store, feature='classify', asset_id=aid, field='classifications', proposed='PII', model='m')
+        with server.shared_reads():
+            self.assertEqual(len(suggestions.visible(self.store, server.permission_error, TOM, [rule])), 1)
+            res = suggestions.decide(self.store, server.permission_error, TOM, [{'id': label['id'], 'action': 'accept'}, {'id': rule['id'], 'action': 'accept'}])
+            self.assertEqual([r['result'] for r in res], ['accepted', 'denied'])
+            self.assertEqual(suggestions.visible(self.store, server.permission_error, TOM, [rule]), [])
+        self.assertIn('PII', self.store.get('assets', aid)['classifications'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is needed to build the demo workspace')
@@ -420,6 +585,32 @@ class Http(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(c['pending'], self.listing(who, 'pending', limit=200)['total'])
             self.assertFalse(c['capped'])
+
+    def test_the_poll_carries_a_suggestions_stamp_that_changes_with_them(self):
+        tom = self.who('tom')
+        st, r = tom.call('GET', '/api/changes?since=0')
+        self.assertEqual(st, 200)
+        v1 = r['suggestions']
+        rev = r['rev']
+        self.assertEqual(tom.call('GET', f'/api/changes?since={rev}')[1]['suggestions'], v1, 'nothing changed')
+        count = lambda: (tom.call('GET', '/api/suggestions/count')[1]['pending'], self.listing('tom', 'pending', limit=200)['total'])
+        sg = self.make('tb_cust', proposed=f'Polled {uuid.uuid4().hex[:4]}')
+        r = tom.call('GET', f'/api/changes?since={rev}')[1]
+        self.assertNotEqual(r['suggestions'], v1, 'a new suggestion changes the stamp even though the workspace did not change')
+        self.assertEqual(r['rev'], rev)
+        self.assertEqual(len(set(count())), 1)
+        self.assertIn(sg['id'], [x['id'] for x in self.listing('tom', 'pending', limit=200)['suggestions']])
+        v2 = r['suggestions']
+        self.one('marcus', sg['id'], 'reject')
+        self.assertNotEqual(tom.call('GET', '/api/changes?since=0')[1]['suggestions'], v2, 'a decision changes it too')
+        self.assertEqual(len(set(count())), 1)
+        self.assertNotIn('suggestions', self.who('grace').call('GET', '/api/changes?since=0')[1], 'viewers have no inbox')
+
+    def test_the_page_poll_refreshes_the_badge_when_the_stamp_changes(self):
+        js = open(os.path.join(helpers.ROOT, 'src', '60-server-sync.js'), encoding='utf-8').read()
+        poll = js[js.index('function poll()'):js.index('const refreshNow')]
+        self.assertRegex(poll, r'res\.suggestions !== AIS\.ver\) \{ AIS\.ver = res\.suggestions; aiLoadCount\(\); \}')
+        self.assertLess(poll.index('aiLoadCount'), poll.index('if (res.rev === API.rev) return'), 'checked even when the workspace did not change')
 
     def test_listing_filters_and_pages(self):
         s = self.make('tb_cust', proposed=f'For the asset filter {uuid.uuid4().hex[:4]}')

@@ -12,6 +12,7 @@ Python standard library only.
 import json
 import math
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 
 import ai
@@ -26,7 +27,7 @@ DIMENSIONS = ('Completeness', 'Validity', 'Uniqueness', 'Timeliness', 'Consisten
 RULE_KINDS = ('not_null', 'unique', 'regex', 'range', 'allowed', 'freshness', 'row_count')  # never 'sql'
 RULE_NAME_MAX, RULE_PATTERN_MAX, RULE_VALUES_MAX, RULE_VALUE_MAX = 120, 200, 50, 64
 REJECT_MEMORY_DAYS = 30  # description drafts only
-RANGE_BOUND = re.compile(r'^-?\d+(\.\d+)?$|^\d{4}-\d{2}-\d{2}$|^today(?:[+-]\d{1,4}[dy])?$')
+RANGE_BOUND = re.compile(r'^-?\d+(\.\d+)?\Z|^\d{4}-\d{2}-\d{2}\Z|^today(?:[+-]\d{1,4}[dy])?\Z')  # \Z: no trailing newline
 TRIVIAL_PATTERNS = ('.*', '.+', '^.*$')
 STATUSES = ('pending', 'accepted', 'rejected', 'superseded')
 DESCRIPTION_MAX, RATIONALE_MAX, REASON_MAX = 5000, 1000, 500
@@ -34,6 +35,7 @@ DECIDE_MAX = 100
 LIST_MAX = 200
 COUNT_MAX = 500
 SCAN_MAX = 2000  # rows examined when counting or listing
+COUNT_CACHE_MAX = 512  # remembered counts (person, role, feature); the badge asks every few seconds
 SUMMARY_ACTIVITY_OVER = 5  # more accepts than this in one request: one summary activity entry instead of one each
 FIELD_LABEL = {'description': 'description', 'classifications': 'classification', 'represents': 'business term', 'rule': 'quality rule'}
 CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
@@ -460,9 +462,43 @@ def _select(store, status, asset=None, feature=None, limit=SCAN_MAX):
         return [dict(r) for r in c.execute(q, args)]
 
 
+def _version(c):
+    total, pending = c.execute("SELECT COUNT(*), COALESCE(SUM(status = 'pending'), 0) FROM suggestions").fetchone()
+    return f'{total}.{pending}'
+
+
+def version(store):
+    """A cheap stamp that changes whenever a suggestion is made or decided: (all rows, pending rows). Rows are only ever added and a
+    pending row only ever leaves pending, so the pair never comes back to an earlier value. The page's poll compares it."""
+    with store.db() as c:
+        return _version(c)
+
+
+_COUNT_LOCK = threading.Lock()
+
+
 def count_pending(store, check, acct, feature=None):
+    """(pending suggestions this person could decide, capped). Remembered per person, role and feature until a suggestion or the
+    workspace changes, so asking again is one small query, not a dry run over every row."""
     if _rank(acct) < ROLES.index('editor'):
         return 0, False
+    with store.db() as c:
+        stamp = (store.rev(c), _version(c))  # read before the rows: an answer is never older than the stamp it is kept under
+    key = (acct['user_id'], acct['role'], feature, check)
+    with _COUNT_LOCK:
+        cache = store.__dict__.setdefault('_suggestion_counts', {})
+        hit = cache.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    out = _count_pending(store, check, acct, feature)
+    with _COUNT_LOCK:
+        if len(cache) >= COUNT_CACHE_MAX:
+            cache.clear()
+        cache[key] = (stamp, out)
+    return out
+
+
+def _count_pending(store, check, acct, feature):
     ws = _load(store)
     n = 0
     for row in _select(store, 'pending', feature=feature):
@@ -474,8 +510,31 @@ def count_pending(store, check, acct, feature=None):
 
 
 # ------------------------------------------------------------------ deciding
-def _decide_one(store, check, acct, d, summary_mode):
+def _snapshot(store, c, snap):
+    """The workspace snapshot for one decision of a bulk decide: loaded once, and loaded again only when someone else wrote in between
+    (this request's own writes are folded in by _fold)."""
+    rev = store.rev(c)
+    if snap.get('ws') is None or snap.get('rev') != rev:
+        snap['ws'], snap['rev'] = _load(store, c), rev
+    return snap['ws']
+
+
+def _fold(snap, batch, rev):
+    """Bring the snapshot up to date with a batch this request just wrote: only the items it changed."""
+    ws = snap['ws']
+    for a in (batch.get('assets') or {}).get('upsert', []):
+        ws['assets'][a['id']] = a
+    for coll in ('relations', 'rules'):
+        ups = (batch.get(coll) or {}).get('upsert', [])
+        if ups:
+            ids = {x['id'] for x in ups}
+            ws[coll] = [x for x in ws[coll] if x.get('id') not in ids] + list(ups)
+    snap['rev'] = rev
+
+
+def _decide_one(store, check, acct, d, summary_mode, snap=None):
     """One decision, in one transaction. Returns (result dict, applied field label or None)."""
+    snap = {} if snap is None else snap
     me, ts = acct['user_id'], now()
     sid = d['id']
     res = {'id': sid}
@@ -489,7 +548,7 @@ def _decide_one(store, check, acct, d, summary_mode):
             return dict(res, result='already_decided'), None
         if d['action'] == 'reject':
             # Only someone who could accept it may dismiss it, so an editor can't quietly bury a steward-level suggestion.
-            ws = _load(store, c)
+            ws = _snapshot(store, c, snap)
             fresh = (store.item_revs(c, 'assets', [row['asset_id']]).get(row['asset_id']) or (0, None, None))[1]
             try:
                 proposed = _validate(row['field'], json.loads(row['proposed']), fresh or {'id': row['asset_id']}, ws)
@@ -503,7 +562,7 @@ def _decide_one(store, check, acct, d, summary_mode):
             c.execute("UPDATE suggestions SET status='rejected', decided_by=?, decided_at=?, reason=? WHERE id=? AND status='pending'", (me, ts, d.get('reason'), sid))
             return dict(res, result='rejected'), None
         edited = 'value' in d
-        ws = _load(store, c)
+        ws = _snapshot(store, c, snap)
         fresh = (store.item_revs(c, 'assets', [row['asset_id']]).get(row['asset_id']) or (0, None, None))[1]
         value = d['value'] if edited else json.loads(row['proposed'])
         try:
@@ -524,7 +583,7 @@ def _decide_one(store, check, acct, d, summary_mode):
             c.execute("UPDATE suggestions SET status='accepted', decided_by=?, decided_at=?, applied=?, reason=? WHERE id=? AND status='pending'",
                       (me, ts, json.dumps(value, ensure_ascii=False), d.get('reason'), sid))
             return dict(res, result='unchanged'), None
-        store.write(batch, me, c)
+        _fold(snap, batch, store.write(batch, me, c))
         c.execute("UPDATE suggestions SET status='accepted', decided_by=?, decided_at=?, applied=?, reason=? WHERE id=? AND status='pending'",
                   (me, ts, json.dumps(value, ensure_ascii=False), d.get('reason'), sid))
         return dict(res, result='accepted'), row['field'] + ('' if row['field'] in ('description', 'rule') else f' {value}')
@@ -535,9 +594,10 @@ def decide(store, check, acct, decisions):
     me = acct['user_id']
     summary_mode = sum(1 for d in decisions if d['action'] == 'accept') > SUMMARY_ACTIVITY_OVER
     results, fields, edited_ids = [], [], set()
+    snap = {}  # one workspace snapshot for the whole request, refreshed only where this request changed it
     with store.client_write():
         for d in decisions:
-            r, label = _decide_one(store, check, acct, d, summary_mode)
+            r, label = _decide_one(store, check, acct, d, summary_mode, snap)
             store.flush_hooks()
             results.append(r)
             if label:

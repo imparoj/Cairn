@@ -127,9 +127,14 @@ def cost_usd(model: str, u, *, batch: bool = False, ttl: str = '5m') -> float:
     """Real cost from a usage object. Cache writes are split by TTL when usage.cache_creation has the breakdown
     (ephemeral_5m_input_tokens / ephemeral_1h_input_tokens); otherwise every write is priced at `ttl`'s rate."""
 
-def estimate_max_usd(model: str, prompt_chars: int, max_tokens: int, fallbacks: bool, *, batch: bool = False, ttl: str | None = None) -> float:
-    """Worst case: (prompt_chars // 2 + 64) input tokens, all written to the cache at ttl's write rate when ttl is set,
-    plus max_tokens of output; the priciest model when fallbacks; times BATCH_FACTOR when batch."""
+def estimate_tokens(text: str) -> int:
+    """A deliberately high token count: 2 ASCII characters per token, and every other character (CJK, emoji, accented letters)
+    a token of its own, since those often take one token or more each."""
+
+def estimate_max_usd(model: str, prompt_chars: int, max_tokens: int, fallbacks: bool, *, batch: bool = False, ttl: str | None = None,
+                     prompt_tokens: int | None = None) -> float:
+    """Worst case: (prompt_tokens, or prompt_chars // 2 when not given, + 64) input tokens, all written to the cache at ttl's
+    write rate when ttl is set, plus max_tokens of output; the priciest model when fallbacks; times BATCH_FACTOR when batch."""
 ```
 
 `test_cost_uses_the_price_table` changes on purpose: Sonnet with 1,000 in, 500 out, 1,000 cache-read and 1,000 cache-write (5 m) costs `0.007 + 0.0001 + 0.0025`. Add one case for a batch with 1 h writes.
@@ -153,7 +158,7 @@ def prepare(store, *, feature: str, system: str, messages: list, cached_context:
 - `system` blocks: `[{'type': 'text', 'text': system.rstrip() + '\n\n' + GUARD}]`, then, if `cached_context`, `{'type': 'text', 'text': cached_context}`. The **last** system block gets `cache_control: {'type': 'ephemeral'}` for sync calls, or `{'type': 'ephemeral', 'ttl': '1h'}` for batch requests. `cached_context` must already be wrapped by `wrap_untrusted` (a test checks the glossary caller).
 - `params = {model, max_tokens, system: blocks, messages, output_config: {effort?, format?}}`. Never `thinking`, `tools`, `tool_choice`, `temperature`, `stream`, `speed`. No `fallbacks` or `betas` when `batch`.
 - `prompt_chars = len(json.dumps(params['system'])) + len(json.dumps(messages))`. The Haiku `max_prompt_tokens` check moves here and raises `TooLarge`.
-- `est_usd = estimate_max_usd(model, prompt_chars, max_tokens, fdef['fallbacks'] and not batch, batch=batch, ttl='1h' if batch else '5m')`.
+- `est_usd = estimate_max_usd(model, prompt_chars, max_tokens, fdef['fallbacks'] and not batch, batch=batch, ttl='1h' if batch else '5m', prompt_tokens=estimate_tokens(sent))`, where `sent` is the JSON of the system blocks and messages (`ensure_ascii=False`). **Amended in review:** `prompt_chars // 2` undercounts text that isn't ASCII (a CJK character or an emoji is often a token or more), so the estimate counts each non-ASCII character as a token. For ASCII prompts it is unchanged.
 
 `complete()` keeps its Phase 0 signature plus two keyword arguments, `cached_context=None` and `ttl` (ignored, reserved). Internally: `prepare(...)`, then the Phase 0 steps 1–12 unchanged except:
 
@@ -237,7 +242,7 @@ CREATE TRIGGER IF NOT EXISTS ai_job_requests_no_delete BEFORE DELETE ON ai_job_r
 
 - `refs` is JSON `{"c1": "<asset id>", …}` (and `{"t1": "<term id>"}` for glossary): the only state needed to check an answer. Prompts and answers are not stored, as in Phase 0.
 - The `ai_job_requests_final` trigger makes double settlement impossible: a second settle of the same request aborts its whole transaction, including its `ai_calls` row.
-- `/api/reset` and `/api/import` don't touch these tables (they set `discard` through `cancel_all`, 5.5).
+- `/api/reset` and `/api/import` don't touch these tables (they set `discard` through `discard_open`, 5.7).
 
 ### 5.2 Migration (`store.py`)
 
@@ -261,6 +266,8 @@ JOB_STATES = ('submitting', 'running', 'canceling', 'collecting', 'done', 'faile
 OPEN = ai.OPEN_JOB_STATES
 COLLECT_PER_TICK = 500          # results settled per tick, so one tick never blocks the scheduler for long
 FAIL_AFTER_EXPIRY_S = 6 * 3600  # still not ended this long after expires_at, and polls keep failing: give up
+NO_EXPIRY_DEADLINE_S = 25 * 3600  # a run with no expires_at is treated as expiring this long after it was created
+SETTLE_ATTEMPTS = 3             # a result whose settling keeps raising is given up after this many tries in this process
 
 def poll_seconds() -> int
 def jobs_per_day() -> int
@@ -270,7 +277,9 @@ def start(store, check, acct: dict, feature: str, scope: dict, dry_run: bool = F
 def tick(store, now_fn=time.time) -> None               # called by scheduler_loop; never raises (logs with traceback.print_exc)
 def poll_one(store, job_id: str) -> dict                 # admin "check now"; same work as tick, for one job
 def cancel(store, acct: dict, job_id: str, reason: str = 'canceled by a person') -> tuple[int, dict]
-def cancel_all(store, reason: str) -> int               # reset/import: request cancel on every open job, set discard=1
+def discard_open(store, reason: str) -> list[dict]      # reset/import: in one transaction, set cancel_requested=1, discard=1 on every open job; no network call
+def cancel_remote(store, jobs: list[dict], reason: str) -> int  # then ask Anthropic to cancel those jobs, outside the store lock; audits each
+def cancel_all(store, reason: str) -> int               # discard_open, then cancel_remote
 def recover(store) -> int                               # at start-up: 'submitting' jobs become 'lost' (5.4)
 def view(row: dict) -> dict
 def list_jobs(store, limit: int = 20) -> list[dict]
@@ -291,7 +300,7 @@ start  ─► submitting ─(create ok)─► running ─(remote ended)─► co
 **start(store, check, acct, feature, scope, dry_run)** (selection and planning are in 7.5):
 
 1. Role: steward or above, else 403. `feature` must have `FEATURES[f].get('bulk')`, else 400 `“rules” can only be suggested one asset at a time`.
-2. Governance, in Phase 0's order, each returned as `200 {"ok": false, "outcome", "note"}`: `disabled`, `feature_disabled`, `unavailable` (no client), `rate_limited` (hourly limiter blocked; **not** counted on a dry run), `jobs_per_day` (count of this person's `ai_jobs` with `created_at >= now - 24h` ≥ limit; note `You can start N bulk runs a day; try again later.`), `already_running` (an open job for this feature; note names who started it and when).
+2. Governance, in Phase 0's order, each returned as `200 {"ok": false, "outcome", "note"}`: `disabled`, `feature_disabled`, `unavailable` (no client), `rate_limited` (hourly limiter blocked; **not** counted on a dry run), `jobs_per_day` (count of this person's `ai_jobs` with `created_at >= now - 24h` ≥ limit; note `You can start N bulk runs a day; try again later.`; **amended in review:** counted again inside `insert(c)` in step 6, under `_SPEND_LOCK` and the store lock, so starts at the same moment can't all pass it), `already_running` (an open job for this feature; note names who started it and when).
 3. `plan = ai_features.plan_bulk(store, feature, scope, eff)`: the list of `Prepared` requests with refs and asset ids, `items`, `skipped` counts. No items gives `200 {"ok": false, "outcome": "nothing_to_do", "note": "Nothing in that scope needs this.", "skipped"}`. More than `max_items()` gives `outcome 'too_many_items'` with the count, so the person narrows the scope.
 4. `est_total = sum(p.est_usd)`. **Dry run** stops here and returns `200 {"ok": true, "dryRun": true, "items", "requests", "estimateUsd", "remainingUsd", "skipped", "model", "samples": bool}`.
 5. Count one call on the hourly limiter (`ai._limiter().fail(uid)` under `ai._LIMIT_LOCK`).
@@ -305,7 +314,7 @@ start  ─► submitting ─(create ok)─► running ─(remote ended)─► co
 1. `eff = ai.effective(store)`. For each job in `running`, `canceling` or `collecting`:
    - **Kill rules (P1-D13)**: when the job is `running` and has no `cancel_requested`, and AI is not enabled, or its feature is off, or `job.egress == 'samples'` and effective egress is `metadata`, then `batch_cancel`, set `cancel_requested=1, status='canceling', note=<reason>`, and audit `ai.job_cancel` by `system`.
    - Skip the job if `last_polled_at` is newer than `poll_seconds()` (a job in `collecting` is never skipped).
-   - `running`/`canceling`: `info, err = batch_retrieve`. On error: `poll_errors += 1`, `note = err`; if `now > expires_at + FAIL_AFTER_EXPIRY_S` and `poll_errors >= 10`, **fail** (below). Otherwise store `counts`, `last_polled_at`, `poll_errors = 0`; when `info.status == 'ended'`, set `status='collecting'`, `ended_at`.
+   - `running`/`canceling`: `info, err = batch_retrieve`. On error: `poll_errors += 1`, `note = err`; if `now > deadline + FAIL_AFTER_EXPIRY_S` and `poll_errors >= 10`, **fail** (below). The deadline is `expires_at`; **amended in review:** a run with no `expires_at` recorded uses `created_at + NO_EXPIRY_DEADLINE_S` (25 h; a batch expires after 24), and one with no usable stamp at all is past its deadline, so every run can reach this path. Otherwise store `counts`, `last_polled_at`, `poll_errors = 0`; when `info.status == 'ended'`, set `status='collecting'`, `ended_at`.
    - `collecting`: `collect(store, job)` (5.5).
 2. **Fail**: every pending request is settled as `lost` with `cost = est_usd`. We can't know what Anthropic billed, so the budget assumes the worst. Job `failed`, audit `ai.job_failed`.
 
@@ -328,7 +337,8 @@ def collect(store, job: dict) -> None
    - If `outcome == 'ok'` and not `job.discard`: `made, invalid = ai_features.apply_output(store, feature, data, refs, asset_ids, model=served, call_id=call_id, created_by=job.created_by, c=c, ws=ws)`.
    - `UPDATE ai_job_requests SET state='done', outcome=?, call_id=? WHERE job_id=? AND custom_id=? AND state='pending'` (the trigger guards a second settle).
    - `UPDATE ai_jobs SET suggestions = suggestions + ?, invalid = invalid + ?, cost_usd = cost_usd + ? WHERE id=?`.
-4. After the iterator ends, any request still `pending` was in no result line. Settle it as `lost` at `est_usd`, the same conservative rule as above (expected never to happen).
+   - **Amended in review:** if settling a result raises, the transaction rolls back and the result stays pending; the next tick tries it again. Failures are counted in memory per request. On the `SETTLE_ATTEMPTS`th failure the request is settled on its own as `errored` with no suggestions: charged its `est_usd` when Anthropic reported `succeeded` (it was billed, and we can't read for what), nothing otherwise. Its `ai_calls` row says `Cairn could not process this result (<error type>)…`, and `ai.job_settle_failed` is audited. That releases its reservation and lets the run finish. A failing result doesn't stop the tick: the other results are settled meanwhile. (The counter is per process, so a restart allows another `SETTLE_ATTEMPTS` tries.)
+4. After the iterator ends, any request still `pending` was in no result line (only when every result line was settled or given up). Settle it as `lost` at `est_usd`, the same conservative rule as above (expected never to happen).
 5. When no request is pending: `status = 'canceled' if cancel_requested else 'done'`. Audit `ai.job_done` with `{suggestions, invalid, costUsd, counts}`.
 6. `store.flush_hooks()` after the loop, so nothing listens on a half-finished batch.
 
@@ -362,7 +372,7 @@ Job view: `{"id", "feature", "featureLabel", "model", "status", "createdAt", "cr
   ```
 - `scheduler_loop`: `try: ai_jobs.tick(store) except Exception: traceback.print_exc()` next to `access.tick`.
 - `main`: `n = ai_jobs.recover(store)` after the store opens; print `Marked N interrupted AI bulk run(s) as lost` when `n`.
-- `/api/reset` and `/api/import`: after `supersede_all_pending`, `ai_jobs.cancel_all(store, 'the workspace was replaced')`.
+- `/api/reset` and `/api/import` go through `replace_and_set_aside(replace)`. **Amended in review:** under one hold of `store.lock` it replaces the workspace, then `ai_jobs.discard_open(store, 'the workspace was replaced')` (from then on no settled result makes a suggestion; a settle reads `discard` inside its own transaction), then `suggestions.supersede_all_pending`. So no suggestion about the old workspace can be written in between. `ai_jobs.cancel_remote` (network) runs after the lock is released. Lock order: the scheduler takes `_TICK_LOCK` then `store.lock`; this path takes only `store.lock`, so they can't deadlock.
 
 ---
 
@@ -417,7 +427,7 @@ Schema:
                   "confidence": {"type": "number"}, "rationale": {"type": "string"}}}}}}
 ```
 
-Checks in code, per item: `ref` is in `refs`, else invalid; `confidence` is finite, clamped to 0–1, and below `CLASSIFY_MIN_CONFIDENCE` it counts as `low_confidence` and is skipped; labels are de-duplicated and the first `CLASSIFY_MAX_LABELS` are kept, each in `CLASSIFY_LABELS`, else invalid; `rationale` is stripped of control characters, whitespace is collapsed, and it is cut to 300 characters. **One suggestion per label** (`field='classifications'`, Phase 0 semantics). A ref answered twice: the first answer wins and the second is invalid.
+Checks in code, per item: `ref` is in `refs`, else invalid; `confidence` is finite, clamped to 0–1, and below `CLASSIFY_MIN_CONFIDENCE` it counts as `low_confidence` and is skipped; labels are de-duplicated, every one must be in `CLASSIFY_LABELS` or the item is invalid (**amended in review:** checked before the first `CLASSIFY_MAX_LABELS` are kept, so a `Public` or unknown third label still makes the item invalid); `rationale` is stripped of control characters, whitespace is collapsed, and it is cut to 300 characters. **One suggestion per label** (`field='classifications'`, Phase 0 semantics). A ref answered twice: the first answer wins and the second is invalid.
 
 ### 6.2 `describe` (Sonnet 5.5)
 
@@ -593,13 +603,13 @@ or `ValueError` with a message for people:
 4. Per kind, only these keys go into `check` (anything else in the input is ignored, never copied):
    - `not_null`, `unique`: no params.
    - `regex`: `pattern` is a str of 1–200 chars that compiles with `re.compile`, is not `sources.risky_pattern(pattern)`, and is not one of `.*`, `.+`, `^.*$`.
-   - `range`: `min` and/or `max`, at least one, each a finite number or a str matching `^-?\d+(\.\d+)?$|^\d{4}-\d{2}-\d{2}$|^today(?:[+-]\d{1,4}[dy])?$`. Stored as strings for dates and numbers as given, like the manual form.
+   - `range`: `min` and/or `max`, at least one, each a finite number or a str matching `^-?\d+(\.\d+)?\Z|^\d{4}-\d{2}-\d{2}\Z|^today(?:[+-]\d{1,4}[dy])?\Z` (`\Z`, not `$`, so a trailing newline is refused). Stored as strings for dates and numbers as given, like the manual form.
    - `allowed`: `values` is a list of 1–50 distinct strs, each 1–64 chars with no `,`, stored as `', '.join(values)` (the stored format, `sources._run_check` splits on commas).
    - `freshness`: `hours` is a number 1–8760. On a Table, `column` is optional and, when given, must equal `source.column` of a Column the table `contains`. On a Column, `column` must be absent or null (the column is the asset's own).
    - `row_count`: `min_rows` is an integer 1–10¹², stored as `min`.
 5. **No `column` key is ever copied for Column assets.** `run_quality` fills in the asset's own column, so a rule suggestion can't point a check at a different column of the table.
 
-Accepting goes through `check(acct, batch, current)` → `check_changes` → `validate.check_item('rules', …)` (threshold range, check is a dict) and `_check_rule` (custom SQL needs a steward; value checks on personal data need a steward). Accepting **doesn't run** the rule. The toast says `Rule added. Run checks to evaluate it.`
+Accepting goes through `check(acct, batch, current)` → `check_changes` → `validate.check_item('rules', …)` (threshold range, check is a dict) and `_check_rule` (custom SQL needs a steward; value checks on personal data need a steward; **amended in review:** so does a freshness check that reads a personal or sensitive column, since its result shows how old that column's newest value is. That is a freshness check naming such a column, or one with no column on a Column asset that is PII or Sensitive or sits inside a PII or Sensitive table. A table's freshness with no column reads its load time and stays open to editors). Accepting **doesn't run** the rule. The toast says `Rule added. Run checks to evaluate it.`
 
 ### 7.4 Why rule suggestions are safe enough for Phase 1
 
@@ -608,7 +618,7 @@ Accepting goes through `check(acct, batch, current)` → `check_changes` → `va
 | Arbitrary SQL on a production source | `sql` is not in the schema enum, `_validate` refuses it by name, and `_check_rule` would still want a steward. |
 | Catastrophic regular expression | Length 200, `re.compile`, `sources.risky_pattern` at suggest time and at accept time; `run_check` screens again when it runs. |
 | A check aimed at another (sensitive) column | No `column` is copied for Column assets; for Tables only `freshness.column`, which must be a contained column. |
-| Value checks that reveal personal data | `_check_rule` requires a steward when the target is sensitive, so for an editor the suggestion is hidden and `denied`. `run_check` withholds failing samples for sensitive targets. |
+| Value checks that reveal personal data | `_check_rule` requires a steward when the target is sensitive, so for an editor the suggestion is hidden and `denied`. `run_check` withholds failing samples for sensitive targets. **Amended in review:** the target is every column the check reads (`access.columns_read`): a check saved by hand on one column can name another column of its table, so the named column counts too, in `_check_rule`, the preview and `run_quality`'s sample rule. Freshness on a personal column needs a steward as well (7.3). |
 | Removing or weakening a rule | The field only adds. There is no update or delete path. |
 | Load on sources | Accepting doesn't run anything; there is no bulk rule run; checks still run under `CHECK_TIMEOUT`. |
 | Incident noise | A rule created by acceptance starts with `results: []`. Incidents only open when it is run and fails, as for a hand-made rule. |
@@ -826,7 +836,7 @@ New files: `tests/test_ai_features.py` (features, prompts, validation), `tests/t
 
 ### 11.5 Suggestions behaviour
 
-`test_identical_pending_is_not_duplicated`; `test_rejected_label_is_not_proposed_again`; `test_rejected_description_draft_not_redrafted_for_same_base`; `test_bulk_skips_assets_with_pending_suggestions`; `test_suggest_one_classify_creates_one_suggestion_per_label`; `test_suggest_one_glossary_links_create_represents_suggestions`; `test_suggest_one_rules_creates_rule_suggestions`; `test_accept_rule_creates_rule_and_does_not_run_it` (no `/api/quality/run`; rule `results == []`; `suggestion` set; activity entry); `test_rule_value_check_on_pii_is_hidden_from_editors_and_denied` (steward sees and accepts it); `test_rule_already_applied_is_stale`; `test_edit_then_accept_rule_revalidates`; `test_created_views_are_only_those_visible_to_the_caller`; `test_suggestions_record_job_creator_and_call_id`; `test_inbox_filters_by_feature`; `test_inbox_stays_fast_with_a_bulk_run` (1,000 pending suggestions: `GET /api/suggestions` and `/count` each under 3 s; if this fails, memoise `check_changes` store reads per request before going further).
+`test_identical_pending_is_not_duplicated`; `test_rejected_label_is_not_proposed_again`; `test_rejected_description_draft_not_redrafted_for_same_base`; `test_bulk_skips_assets_with_pending_suggestions`; `test_suggest_one_classify_creates_one_suggestion_per_label`; `test_suggest_one_glossary_links_create_represents_suggestions`; `test_suggest_one_rules_creates_rule_suggestions`; `test_accept_rule_creates_rule_and_does_not_run_it` (no `/api/quality/run`; rule `results == []`; `suggestion` set; activity entry); `test_rule_value_check_on_pii_is_hidden_from_editors_and_denied` (steward sees and accepts it); `test_rule_already_applied_is_stale`; `test_edit_then_accept_rule_revalidates`; `test_created_views_are_only_those_visible_to_the_caller`; `test_suggestions_record_job_creator_and_call_id`; `test_inbox_filters_by_feature`; `test_inbox_stays_fast_with_a_bulk_run` (1,000 pending suggestions: `GET /api/suggestions` and `/count` each under 3 s; if this fails, memoise `check_changes` store reads per request before going further). **Amended in review:** done: `/api/suggestions*` runs inside `server.shared_reads()`, which keeps what `check_changes` reads from the store for the rest of that request (one thread, cleared on the way out, also after an error) and drops all of it as soon as SQLite's `data_version` shows any commit by any connection: an item, an account's role (not a workspace item, so not in the revision), or a reset that winds the revision back. A bulk decide keeps one workspace snapshot (`suggestions._snapshot`), reloaded when the revision moved and patched with the request's own writes (`_fold`) while it holds the store lock.
 
 ### 11.6 Routes, UI wiring and evals
 

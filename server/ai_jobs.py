@@ -26,9 +26,13 @@ OPEN = ai.OPEN_JOB_STATES
 COLLECT_PER_TICK = 500  # results settled per tick, so one tick never blocks the scheduler for long
 FAIL_AFTER_EXPIRY_S = 6 * 3600  # still not ended this long after expires_at, and polls keep failing: give up
 FAIL_AFTER_POLL_ERRORS = 10
+NO_EXPIRY_DEADLINE_S = 25 * 3600  # a run with no expires_at is treated as expiring this long after it was created
+SETTLE_ATTEMPTS = 3  # a result whose settling keeps raising is given up after this many tries in this process
+SETTLE_FAILED_NOTE = 'Cairn could not process this result ({}); its worst-case cost has been counted.'
 LOST_NOTE = 'Cairn stopped while sending this run; its worst-case cost has been counted.'
 UNCERTAIN_NOTE = 'Anthropic may have received this run before the error ({}); its worst-case cost has been counted.'
 _TICK_LOCK = threading.Lock()
+_SETTLE_ERRORS = {}  # (job id, custom id) -> failed attempts to settle that result; only touched under _TICK_LOCK
 
 poll_seconds, jobs_per_day, max_items = ai.poll_seconds, ai.jobs_per_day, ai.max_items
 
@@ -78,6 +82,10 @@ def list_jobs(store, limit=20, acct=None):
 
 
 # ------------------------------------------------------------------ starting a run
+class _OverDailyLimit(Exception):
+    pass
+
+
 def _refuse(outcome, note, **extra):
     return 200, dict({'ok': False, 'outcome': outcome, 'note': note}, **extra)
 
@@ -107,11 +115,13 @@ def start(store, check, acct, feature, scope, dry_run=False):
         if blocked:
             return _refuse('rate_limited', 'You’ve used Claude a lot in the last hour. Try again later.')
     limit = jobs_per_day()
+    today_sql = 'SELECT COUNT(*) FROM ai_jobs WHERE created_by = ? AND created_at >= ?'
     with store.db() as c:
-        today = c.execute('SELECT COUNT(*) FROM ai_jobs WHERE created_by = ? AND created_at >= ?', (uid, _ago_stamp(24 * 3600))).fetchone()[0]
+        today = c.execute(today_sql, (uid, _ago_stamp(24 * 3600))).fetchone()[0]
         open_job = c.execute(f"SELECT created_by, created_at FROM ai_jobs WHERE feature = ? AND status IN ({','.join('?' * len(OPEN))})", (feature,) + OPEN).fetchone()
+    per_day = lambda: _refuse('jobs_per_day', 'Bulk runs are turned off on this server.' if limit == 0 else f'You can start {limit} bulk runs a day; try again later.')
     if today >= limit:
-        return _refuse('jobs_per_day', 'Bulk runs are turned off on this server.' if limit == 0 else f'You can start {limit} bulk runs a day; try again later.')
+        return per_day()
     if open_job:
         return _refuse('already_running', f'A run for this is already in progress (started by {open_job["created_by"]} at {open_job["created_at"]}).')
     try:
@@ -140,6 +150,9 @@ def start(store, check, acct, feature, scope, dry_run=False):
     rows = [(f'{job_id}-{n}', r) for n, r in enumerate(reqs, 1)]
 
     def insert(c):
+        # counted again here, in the reservation's transaction under the store lock, so runs started at the same moment can't pass it together
+        if c.execute(today_sql, (uid, _ago_stamp(24 * 3600))).fetchone()[0] >= limit:
+            raise _OverDailyLimit()
         c.execute('''INSERT INTO ai_jobs(id, created_at, created_by, created_email, feature, model, egress, scope, status, items, requests, reserved_usd)
                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                   (job_id, now(), uid, acct.get('email'), feature, model, 'samples' if samples else 'metadata', json.dumps(scope or {}), 'submitting',
@@ -151,6 +164,8 @@ def start(store, check, acct, feature, scope, dry_run=False):
         fits = ai.reserve_job(store, est_total, cap, insert)
     except sqlite3.IntegrityError:
         return _refuse('already_running', 'A run for this is already in progress.')
+    except _OverDailyLimit:
+        return per_day()
     if not fits:
         ai._cap_notice(store, ai._month_bounds()[0])
         return _refuse('cap_reached', 'This month’s AI budget is used up, or this run could cost more than what is left.', estimateUsd=round(est_total, 6))
@@ -225,9 +240,19 @@ def _kill_reason(job, eff):
     return None
 
 
+def _deadline(job):
+    """When the run expires: Anthropic's expires_at, or, when that was never recorded, 25 hours after the run was created (a batch
+    expires after 24), so every run can reach the give-up path."""
+    exp = _iso_ts(job['expires_at'])
+    if exp is None:
+        made = _iso_ts(job['created_at'])
+        exp = made + NO_EXPIRY_DEADLINE_S if made is not None else 0.0  # no usable stamp at all: already past its deadline
+    return exp
+
+
 def _poll_failed(store, job, err, now_ts):
     errors = job['poll_errors'] + 1
-    exp = _iso_ts(job['expires_at'])
+    exp = _deadline(job)
     if exp is not None and now_ts > exp + FAIL_AFTER_EXPIRY_S and errors >= FAIL_AFTER_POLL_ERRORS:
         _fail(store, job, f'Cairn could not reach Anthropic about this run after it expired: {err}')
         return
@@ -312,7 +337,13 @@ def collect(store, job, now_fn=time.time):
             if settled >= COLLECT_PER_TICK:
                 exhausted = False
                 break
-            _settle_result(store, job, row, res, ws)
+            try:
+                _settle_result(store, job, row, res, ws)
+            except Exception as e:  # noqa: BLE001 - one result that can't be settled must not hold the run (and its budget) forever
+                traceback.print_exc()
+                if not _settle_failed(store, job, row, res, e):
+                    exhausted = False  # tried again next tick; the others are settled meanwhile, so N bad results give up in SETTLE_ATTEMPTS ticks, not N times that
+                    continue
             pending.pop(row['custom_id'])
             settled += 1
     except ai.BatchError as e:
@@ -351,6 +382,30 @@ def _settle_result(store, job, row, res, ws):
         c.execute('UPDATE ai_jobs SET suggestions = suggestions + ?, invalid = invalid + ?, cost_usd = cost_usd + ? WHERE id = ?', (made, invalid, cost, job['id']))
 
 
+def _settle_failed(store, job, row, res, err):
+    """Settling this result raised. Count the failure; after SETTLE_ATTEMPTS, settle the request as 'errored' on its own: no suggestions,
+    charged its worst-case estimate when Anthropic says it succeeded (it was billed, and we can't read what for), nothing otherwise.
+    That releases its reservation and lets the run finish. Returns True when the request is no longer pending."""
+    key = (job['id'], row['custom_id'])
+    _SETTLE_ERRORS[key] = _SETTLE_ERRORS.get(key, 0) + 1
+    if _SETTLE_ERRORS[key] < SETTLE_ATTEMPTS:
+        return False
+    note = SETTLE_FAILED_NOTE.format(type(err).__name__) if res.get('type') == 'succeeded' else f'Cairn could not process this result ({type(err).__name__}).'
+    amount = row['est_usd'] if res.get('type') == 'succeeded' else 0.0
+    with store.lock, store.db() as c:
+        if c.execute("SELECT 1 FROM ai_job_requests WHERE job_id = ? AND custom_id = ? AND state = 'pending'", (job['id'], row['custom_id'])).fetchone() is None:
+            _SETTLE_ERRORS.pop(key, None)
+            return True  # settled after all, by whoever got there first
+        call_id = ai._record(store, actor={'user_id': job['created_by'], 'email': job['created_email']}, feature=job['feature'], model=job['model'], served=None,
+                             egress='samples' if row['samples'] else 'metadata', usage=None, cost=amount, asset_ids=json.loads(row['asset_ids']), outcome='errored',
+                             detail=note, duration_ms=None, prompt_chars=row['prompt_chars'], job_id=job['id'], c=c)
+        _mark_done(c, job['id'], row['custom_id'], 'errored', call_id)
+        c.execute('UPDATE ai_jobs SET cost_usd = cost_usd + ? WHERE id = ?', (amount, job['id']))
+    _SETTLE_ERRORS.pop(key, None)
+    store.audit('system', 'ai.job_settle_failed', job['id'], {'request': row['custom_id'], 'error': type(err).__name__})
+    return True
+
+
 def _finish(store, job):
     status = 'canceled' if job['cancel_requested'] else 'done'
     with store.lock, store.db() as c:
@@ -382,19 +437,30 @@ def cancel(store, acct, job_id, reason='canceled by a person'):
     return 200, {'job': view(_get(store, job_id), acct)}
 
 
-def cancel_all(store, reason):
-    """Reset and import: ask Anthropic to cancel every open run and mark it discard, so results are settled for cost but make no suggestions."""
+def discard_open(store, reason):
+    """In one transaction, mark every open run discard, so no result settled from now on makes a suggestion. Returns those runs, for
+    cancel_remote(). Makes no network call, so a caller may hold the store lock around it."""
     marks = f"({','.join('?' * len(OPEN))})"
-    # First, in one transaction, mark every open run discard, so no result settled from now on makes a suggestion; only then call Anthropic.
     with store.lock, store.db() as c:
         jobs = [dict(r) for r in c.execute(f'SELECT * FROM ai_jobs WHERE status IN {marks}', OPEN)]
         c.execute(f"""UPDATE ai_jobs SET cancel_requested = 1, discard = 1, note = ?,
                       status = CASE WHEN status = 'running' THEN 'canceling' ELSE status END WHERE status IN {marks}""", (f'Canceled: {reason}',) + OPEN)
+    return jobs
+
+
+def cancel_remote(store, jobs, reason):
+    """Ask Anthropic to cancel the runs discard_open() marked, and audit each."""
     for j in jobs:
         if j['remote_id'] and j['status'] in ('running', 'canceling'):
             ai.batch_cancel(store, j['remote_id'])
         store.audit('system', 'ai.job_cancel', j['id'], reason)
     return len(jobs)
+
+
+def cancel_all(store, reason):
+    """Reset and import: mark every open run discard, so results are settled for cost but make no suggestions; only then ask Anthropic to
+    cancel them."""
+    return cancel_remote(store, discard_open(store, reason), reason)
 
 
 # ------------------------------------------------------------------ routes

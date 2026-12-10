@@ -131,7 +131,8 @@ def status() -> dict                                                      # {'av
 def public_status(store) -> dict                                          # for /api/me: {'enabled': bool, 'ask': bool, 'askModel': str}
 def month_usage(store, month: str | None = None) -> dict                  # {'month': 'YYYY-MM', 'spentUsd', 'calls', 'capUsd', 'remainingUsd', 'reservedUsd'}
 def cost_usd(model: str, usage) -> float
-def estimate_max_usd(model: str, prompt_chars: int, max_tokens: int, fallbacks: bool) -> float
+def estimate_tokens(text: str) -> int                                    # amended later: see below
+def estimate_max_usd(model: str, prompt_chars: int, max_tokens: int, fallbacks: bool, *, batch=False, ttl=None, prompt_tokens=None) -> float
 def asset_card(asset: dict, domain_name: str | None = None, parent_name: str | None = None) -> dict
 def sample_values(asset: dict, values: list, *, egress: str, assets: dict, contains: dict) -> tuple[list | None, str]
 def wrap_untrusted(text: str, label: str = 'catalog') -> str
@@ -200,7 +201,7 @@ both go through `_classify` (3.6) to `auth_error`, which calls `_mark_unavailabl
 7. `model = eff['features'][feature]['model'] if fdef['configurable'] else fdef['model']`. `system_full = system.rstrip() + '\n\n' + GUARD`.
    `prompt_chars = len(system_full) + len(json.dumps(messages, ensure_ascii=False))`. `max_tokens = max_tokens or fdef['max_tokens']`.
    If `MODELS[model].get('max_prompt_tokens')` and `prompt_chars / 3 > that` → `'too_large'`, note `'That request is too large for the selected model.'`.
-8. `est = estimate_max_usd(model, prompt_chars, max_tokens, fdef['fallbacks'])`; `tok = _reserve(store, est, eff['monthlyCapUsd'])`. `None` →
+8. `est = estimate_max_usd(model, prompt_chars, max_tokens, fdef['fallbacks'])` (amended later: with `prompt_tokens=estimate_tokens(...)`; see the note under the cost functions below and ai-phase1.md 4.2); `tok = _reserve(store, est, eff['monthlyCapUsd'])`. `None` →
    `'cap_reached'`, note `'This month’s AI budget is used up.'`; also `store.audit('system', 'ai.cap_reached', month, '')` once per month
    (guard with meta key `ai_cap_notice_YYYY-MM`).
 9. Call, timed:
@@ -252,6 +253,8 @@ def estimate_max_usd(model, prompt_chars, max_tokens, fallbacks):
     p = max(MODELS.values(), key=lambda m: m['out']) if fallbacks else MODELS[model]   # a fallback may be served by a pricier model
     return ((prompt_chars // 2 + 64) * p['in'] + max_tokens * p['out']) / 1e6           # 2 chars per token: deliberately high
 ```
+
+**Amended later** (Phase 1 and its review): `estimate_max_usd` also takes `batch`, `ttl` (cache-write rate) and `prompt_tokens`. `prepare()` passes `prompt_tokens=estimate_tokens(sent)`, which counts 2 ASCII characters per token and **every other character as a token of its own**, because 2 characters per token undercounts CJK text and emoji, which often take a token or more each. ASCII prompts are estimated as before. See ai-phase1.md 4.1–4.2.
 
 Thinking tokens are billed as output and bounded by `max_tokens`, so `max_tokens * out` is a true ceiling for output.
 
@@ -500,7 +503,7 @@ Result item: `{'id', 'result': 'accepted'|'unchanged'|'rejected'|'stale'|'denied
 | Route | Request | Response |
 |---|---|---|
 | `GET /api/suggestions` | `status` (`pending` default, `accepted`, `rejected`, `superseded`, `all`), `asset`, `limit` 1–200 (50), `offset` | `200 {"total", "offset", "limit", "suggestions": [view…]}` sorted newest first; `400` on unknown status |
-| `GET /api/suggestions/count` | – | `200 {"pending": n, "capped": bool}` (counting stops at 500). Viewers get `200 {"pending": 0, "capped": false}` here, not 403, so the shell can call it blindly. |
+| `GET /api/suggestions/count` | – | `200 {"pending": n, "capped": bool}` (counting stops at 500). Viewers get `200 {"pending": 0, "capped": false}` here, not 403, so the shell can call it blindly. **Amended in review:** the answer is remembered per (person, role, feature) until the workspace revision or `suggestions.version()` changes, so asking again is one small query; it only feeds the badge. |
 | `POST /api/suggestions/decide` | `{"decisions": [{"id", "action", "value"?, "reason"?}]}` | `200 {"results": [...], "accepted": n, "rejected": n, "stale": n, "denied": n, "rev": store.rev()}`; `400` if not a list, empty, more than 100, an item without a string `id`, `action` not accept/reject, or `reason` not a string ≤ 500 |
 | `POST /api/suggestions/dev` | `{"assetId", "field", "proposed", "rationale"?, "confidence"?}` | `404 Unknown API route` unless `dev`; `403` unless admin; `400` on invalid; `200 {"suggestion": null, "note": "Already so"}` when nothing to suggest; `201 {"suggestion": view}`. Always `feature='dev'`, `model='dev'`, `created_by=admin user id`; any `model`/`feature` in the body is ignored. Audit `suggestion.dev_create`. |
 
@@ -576,7 +579,7 @@ State: `const AIS = { pending: 0, capped: false, status: 'pending', list: [], to
 
 Functions (all names unique):
 
-- `aiLoadCount()`: `GET /api/suggestions/count` when `API.on && can('editor')`; sets `AIS.pending`, re-renders the nav (`renderNav(current route)`). Called from `boot()` after `applyWorkspace`, after every decision, and when the suggestions view opens.
+- `aiLoadCount()`: `GET /api/suggestions/count` when `API.on && can('editor')`; sets `AIS.pending`, re-renders the nav (`renderNav(current route)`). Called from `boot()` after `applyWorkspace`, after every decision, and when the suggestions view opens. **Amended in review:** also from the page's poll: for editors and up, `GET /api/changes` carries `suggestions`, a stamp (`all rows.pending rows`) that changes whenever a suggestion is made or decided, and the poll calls `aiLoadCount()` when it differs from `AIS.ver`.
 - `vSuggestions(q)`: page head **AI suggestions**, sub: "Changes Claude proposed. Nothing changes until someone accepts it, and accepting applies it in your name, with your permissions." Status chips: Pending (n), Accepted, Rejected, Set aside (`superseded`). If `q.get('asset')`, a "Showing suggestions for <asset name> · Show all" strip. Body `<div id="suggBody"><div class="empty">Loading…</div></div>`.
 - `suggLoad()`: `GET /api/suggestions?status=…&asset=…&limit=200`, fills `AIS.list`, calls `suggRender()`. Called from `render()` after the view is drawn (same place `loadSettingsExtras` is called in `40-shell.js`).
 - `suggRender()`: one `.task`-style row per suggestion:

@@ -332,6 +332,26 @@ class CountOracle(Base):
         self.assertEqual(self.sync('priya', {'assets': {'upsert': [t, c]}, 'relations': {'upsert': [rel]}})[0], 200)  # (only an admin links an asset to a source by hand)
         self.assertEqual(self.preview('tom', c['id'], {'kind': 'not_null'})[0], 403)
 
+    def test_a_preview_on_one_column_naming_another_is_judged_by_the_one_it_reads(self):
+        # the check runs on the named column of the column's table; that column's name gives nothing away, its classification does
+        src = {'conn': 'cn_edw', 'table': 'analytics.fact_sales'}
+        t = asset(type='Table', source=src)
+        c1 = asset(type='Column', name='sec.channel', source=dict(src, column='channel'))
+        c2 = asset(type='Column', name='sec.net_amount', classifications=['PII'], source=dict(src, column='net_amount'))
+        rels = [{'id': uid('r'), 'type': 'contains', 'source': t['id'], 'target': x['id']} for x in (c1, c2)]
+        self.assertEqual(self.sync('priya', {'assets': {'upsert': [t, c1, c2]}, 'relations': {'upsert': rels}})[0], 200)
+        self.assertEqual(self.preview('tom', c1['id'], {'kind': 'not_null', 'column': 'net_amount'})[0], 403)
+        self.assertEqual(self.preview('marcus', c1['id'], {'kind': 'not_null', 'column': 'net_amount'})[0], 200)
+        # a steward may save it; when it runs, the failing values it reads are still not kept as samples, as on the PII column itself
+        rule = {'id': uid('q'), 'name': 'r', 'assetId': c1['id'], 'dimension': 'Validity', 'threshold': 90, 'results': [],
+                'check': {'kind': 'regex', 'column': 'net_amount', 'pattern': '^zzz$'}}
+        self.assertEqual(self.sync('marcus', {'rules': {'upsert': [rule]}})[0], 200)
+        st, r = self.client('marcus').call('POST', '/api/quality/run', {'rules': [rule['id']]})
+        self.assertEqual((st, r['ran']), (200, 1), r)
+        last = self.item('rules', rule['id'])['results'][-1]
+        self.assertGreater(last['failed'], 0)
+        self.assertEqual((last.get('samplesWithheld'), last.get('samples')), (True, None))
+
     def test_what_a_scan_detected_counts_as_personal(self):
         # the same rule as the privacy step of an access request (live.detected, not only the classification and the column's name)
         a = {'t': {'id': 't', 'classifications': []}, 'c': {'id': 'c', 'classifications': [], 'live': {'detected': ['email']}}}
@@ -695,9 +715,53 @@ class SavedRules(Base):
                 self.assertEqual(self.sync('marcus', {'rules': {'upsert': [self.rule(**chk)]}})[0], 200)
 
     def test_non_revealing_checks_stay_open_to_editors(self):
-        for chk in ({'kind': 'not_null', 'column': 'email'}, {'kind': 'unique', 'column': 'email'}, {'kind': 'freshness'}, {'kind': 'row_count', 'min': 10}):
+        cases = [('c_net', {'kind': 'not_null'}), ('c_net', {'kind': 'unique'}), ('c_net', {'kind': 'freshness', 'hours': 24}),
+                 ('tb_fact', {'kind': 'row_count', 'min': 10}), ('tb_cust', {'kind': 'freshness', 'hours': 24}),  # a table's load time
+                 ('c_email', {'kind': 'not_null', 'column': 'email'}), ('c_email', {'kind': 'unique', 'column': 'email'}), ('c_email', {'kind': 'row_count', 'min': 10})]
+        for aid, chk in cases:
+            with self.subTest(aid=aid, kind=chk['kind']):
+                self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule(aid, **chk)]}})[0], 200)
+
+    def test_a_freshness_check_on_a_personal_column_is_for_stewards(self):
+        # with no column named, a rule on a column reads that column: its result says how old the column's newest value is
+        t, col = uid('tb'), uid('c')
+        st, _ = self.sync('priya', {'assets': {'upsert': [asset(id=t, type='Table', name='hr.people', classifications=['PII']), asset(id=col, type='Column', name='hr.people.team_code')]},
+                                    'relations': {'upsert': [{'id': uid('rl'), 'type': 'contains', 'source': t, 'target': col}]}})
+        self.assertEqual(st, 200)
+        for aid in ('c_email', col):  # a PII column; an unclassified column inside a PII table
+            with self.subTest(aid):
+                r = self.rule(aid, kind='freshness', hours=24)
+                st, body = self.sync('tom', {'rules': {'upsert': [r]}})
+                self.assertEqual(st, 403)
+                self.assertIn('Ask a steward to add value checks on personal data', body['error'])
+                self.assertEqual(self.sync('marcus', {'rules': {'upsert': [r]}})[0], 200)
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule('c_net', kind='freshness', hours=24)]}})[0], 200, 'not personal data')
+
+    def test_a_check_on_one_column_naming_another_is_judged_by_the_one_it_reads(self):
+        # the check runs against the column's table, on the column it names: c_cid is not personal data, the email beside it is
+        for chk in ({'kind': 'regex', 'column': 'email', 'pattern': '^a'}, {'kind': 'freshness', 'column': 'full_name', 'hours': 24},
+                    {'kind': 'allowed', 'column': 'not_catalogued', 'values': 'a'}):
             with self.subTest(chk['kind']):
-                self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule(**chk)]}})[0], 200)
+                st, body = self.sync('tom', {'rules': {'upsert': [self.rule('c_cid', **chk)]}})
+                self.assertEqual(st, 403)
+                self.assertIn('Ask a steward', body['error'])
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule('c_cid', kind='regex', column='customer_id', pattern='^C')]}})[0], 200)
+
+    def test_a_freshness_check_on_a_personal_column_of_a_table_is_for_stewards(self):
+        # its result says how old the newest value is
+        for col in ('email', 'full_name'):
+            with self.subTest(col):
+                r = self.rule('tb_cust', kind='freshness', column=col, hours=24)
+                st, body = self.sync('tom', {'rules': {'upsert': [r]}})
+                self.assertEqual(st, 403)
+                self.assertIn('Ask a steward to add value checks on personal data', body['error'])
+                self.assertEqual(self.sync('marcus', {'rules': {'upsert': [r]}})[0], 200)
+        ok = self.rule('tb_cust', kind='freshness', column='customer_id', hours=24)
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [ok]}})[0], 200, 'a column that is not personal data')
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [dict(ok, check={'kind': 'freshness', 'column': 'email', 'hours': 24})]}})[0], 403, 'pointed at one')
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule('tb_cust', kind='freshness', hours=24)]}})[0], 200, 'no column: the load time')
+        self.assertEqual(self.sync('tom', {'rules': {'upsert': [self.rule('tb_cust', kind='freshness', column='not_catalogued', hours=24)]}})[0], 403,
+                         'a column the catalog does not know, in a table holding personal data')
 
     def test_editors_keep_full_rights_on_other_data(self):
         for chk in ({'kind': 'regex', 'pattern': '^1'}, {'kind': 'range', 'min': 0}, {'kind': 'allowed', 'values': '1,2'}):

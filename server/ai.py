@@ -378,12 +378,20 @@ def cost_usd(model, u, *, batch=False, ttl='5m'):
     return round(total * (BATCH_FACTOR if batch else 1.0) / 1e6, 6)
 
 
-def estimate_max_usd(model, prompt_chars, max_tokens, fallbacks, *, batch=False, ttl=None):
-    """Worst case: (prompt_chars // 2 + 64) input tokens, all written to the cache at ttl's write rate when ttl is set, plus max_tokens
-    of output; the priciest model when fallbacks; times BATCH_FACTOR when batch."""
+def estimate_tokens(text):
+    """A deliberately high count of the tokens in text: 2 ASCII characters per token, and every other character (CJK, emoji, accented
+    letters) a token of its own, since those often take one token or more each."""
+    other = sum(1 for ch in text if ord(ch) > 127)
+    return (len(text) - other) // 2 + other
+
+
+def estimate_max_usd(model, prompt_chars, max_tokens, fallbacks, *, batch=False, ttl=None, prompt_tokens=None):
+    """Worst case: (prompt_tokens, or prompt_chars // 2 when not given, + 64) input tokens, all written to the cache at ttl's write rate
+    when ttl is set, plus max_tokens of output; the priciest model when fallbacks; times BATCH_FACTOR when batch."""
     p = max(MODELS.values(), key=lambda m: m['out']) if fallbacks else MODELS[model]  # a fallback may be served by a pricier model
     rate = {'5m': CACHE_WRITE_5M, '1h': CACHE_WRITE_1H}.get(ttl, 1.0)
-    total = (prompt_chars // 2 + 64) * p['in'] * rate + max_tokens * p['out']  # 2 chars per token: deliberately high
+    n = prompt_chars // 2 if prompt_tokens is None else prompt_tokens  # 2 chars per token: deliberately high (for ASCII; see estimate_tokens)
+    total = (n + 64) * p['in'] * rate + max_tokens * p['out']
     return total * (BATCH_FACTOR if batch else 1.0) / 1e6
 
 
@@ -571,11 +579,13 @@ def prepare(store, *, feature, system, messages, cached_context=None, output_sch
     params = {'model': model, 'max_tokens': max_tokens, 'system': blocks, 'messages': messages}
     if oc:
         params['output_config'] = oc
-    prompt_chars = len(json.dumps(blocks, ensure_ascii=False)) + len(json.dumps(messages, ensure_ascii=False))
+    sent = json.dumps(blocks, ensure_ascii=False) + json.dumps(messages, ensure_ascii=False)
+    prompt_chars = len(sent)
     cap_tokens = MODELS[model].get('max_prompt_tokens')
     if cap_tokens and prompt_chars / 3 > cap_tokens:
         raise TooLarge()
-    est = estimate_max_usd(model, prompt_chars, max_tokens, bool(fdef['fallbacks']) and not batch, batch=batch, ttl='1h' if batch else '5m')
+    est = estimate_max_usd(model, prompt_chars, max_tokens, bool(fdef['fallbacks']) and not batch, batch=batch, ttl='1h' if batch else '5m',
+                           prompt_tokens=estimate_tokens(sent))
     return Prepared(feature, model, params, prompt_chars, est, bool(samples_included))
 
 

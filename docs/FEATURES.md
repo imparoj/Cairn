@@ -65,6 +65,7 @@ Each rule can carry a check: not-null, unique, pattern, range, allowed values, f
 - "Run all checks" executes the checks against the source.
 - Each result records the real number of failing rows.
 - A rule that starts failing opens an incident.
+- Pattern, range and allowed-values checks on personal data (an asset classified PII or Sensitive, or inside one, or a column the check names that is) can be added or changed by stewards and admins only. So can a freshness check that reads a personal or sensitive column, since its result shows how old that column's newest value is: one on a PII or Sensitive column (or a column of a PII or Sensitive table), or one on a table that names such a column. A freshness check on a table's load time, or on a column that isn't personal data, stays open to editors.
 
 ## Column lineage
 
@@ -151,7 +152,7 @@ A suggestion is a change Claude proposed: a description, one added classificatio
 - **Data class labels**: PII, Sensitive, Confidential or Financial (never Public), on columns. Sends no sample values.
 - **Description drafts** for tables and columns with no description or only the scanner's placeholder.
 - **Business term links**: which glossary term a table, column or report represents.
-- **Quality rule ideas** (off until an admin turns them on): not null, unique, pattern, range, allowed values, freshness or row count on a scanned column or table; never custom SQL. **Accepting a rule doesn't run it**: it is added with no results, and a check run evaluates it. A value check on personal data still needs a steward.
+- **Quality rule ideas** (off until an admin turns them on): not null, unique, pattern, range, allowed values, freshness or row count on a scanned column or table; never custom SQL. **Accepting a rule doesn't run it**: it is added with no results, and a check run evaluates it. A value check on personal data, or a freshness check on a personal column, still needs a steward.
 
 | | Viewer | Editor | Steward | Admin |
 |---|---|---|---|---|

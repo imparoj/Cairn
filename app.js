@@ -1406,6 +1406,7 @@
     API.chain = API.chain.then(async () => {
       let res;
       try { res = await api('GET', '/api/changes?since=' + API.rev); } catch (e) { if (e.status !== 401) setSaved('Offline — retrying…', 'bad'); return; }
+      if (res.suggestions !== undefined && res.suggestions !== AIS.ver) { AIS.ver = res.suggestions; aiLoadCount(); }  // a suggestion was made or decided
       if (res.rev === API.rev) return;
       const got = mergeChanges(res.changes, res.revs || {});
       API.rev = res.rev;
@@ -2818,7 +2819,7 @@
   /* ---------------- AI: suggestions inbox and Settings → AI ---------------- */
   // Claude never writes to the catalog. What it proposes lands in the suggestions inbox, and a person accepts it: the change is then
   // applied in their name, with their permissions (the server checks it exactly like a manual edit). Settings → AI is for admins.
-  const AIS = { pending: 0, capped: false, status: 'pending', asset: '', feature: '', key: '', list: [], total: 0, sel: new Set(), loading: false, settings: null };
+  const AIS = { pending: 0, capped: false, ver: null, status: 'pending', asset: '', feature: '', key: '', list: [], total: 0, sel: new Set(), loading: false, settings: null };
   const SUGG_STATUSES = [['pending', 'Pending'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['superseded', 'Set aside']];
   const SUGG_FIELD = { description: 'Description', classifications: 'Classification', represents: 'Business term', rule: 'Quality rule' };
   const SUGG_FEATURES = [['', 'All'], ['classify', 'Labels'], ['describe', 'Descriptions'], ['glossary', 'Term links'], ['rules', 'Rule ideas'], ['dev', 'Test']];

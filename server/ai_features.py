@@ -453,10 +453,11 @@ def apply_output(store, feature, data, refs, asset_ids, *, model, call_id, creat
             if conf is None or not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
                 bad('malformed item', assetId=aid)
                 continue
-            labels = list(dict.fromkeys(labels))[:CLASSIFY_MAX_LABELS]
-            if any(x not in CLASSIFY_LABELS for x in labels):
+            labels = list(dict.fromkeys(labels))
+            if any(x not in CLASSIFY_LABELS for x in labels):  # checked before the limit: a Public (or unknown) label is invalid wherever it is
                 bad('label outside the allowed list', assetId=aid)
                 continue
+            labels = labels[:CLASSIFY_MAX_LABELS]
             if not labels:
                 skip('no_label', aid)
                 continue

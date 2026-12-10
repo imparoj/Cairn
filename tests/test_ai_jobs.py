@@ -250,8 +250,8 @@ class Spend(JobBase):
             self.assertGreater(len(self.reqs(jid)), 4)
             self.finish(fake, remote)
             run_ticks(self.store)
-            done = [r for r in self.reqs(jid) if r['state'] == 'done']
-            self.assertEqual(len(done), 2)
+            pending = [r for r in self.reqs(jid) if r['state'] != 'done']
+            self.assertEqual(len(pending), 1, 'the one that failed rolled back and waits for the next tick; the others were settled')
             self.assertEqual(self.job(jid)['status'], 'collecting')
             run_ticks(self.store)
         self.assertEqual(self.job(jid)['status'], 'done')
@@ -511,6 +511,96 @@ class Lifecycle(JobBase):
         self.assertEqual((code, body['job']['status']), (200, 'done'))
 
 
+class FollowUps(JobBase):
+    """Low-severity follow-ups from the Phase 0 and Phase 1 security reviews."""
+
+    def test_a_result_that_keeps_failing_to_settle_is_given_up_and_releases_its_budget(self):
+        with fake_ai() as fake, mock.patch.object(F, 'CLASSIFY_CHUNK', 2):
+            jid, remote = self.go(fake)
+            n = len(self.reqs(jid))
+            self.assertGreater(n, 1)
+            self.finish(fake, remote)
+            bad = self.reqs(jid)[0]['custom_id']
+            real = ai_jobs._settle_result
+
+            def settle(store, job, row, res, ws):
+                if row['custom_id'] == bad:
+                    raise RuntimeError('boom')
+                return real(store, job, row, res, ws)
+            with mock.patch.object(ai_jobs, '_settle_result', settle), mock.patch('traceback.print_exc'):
+                for attempt in range(1, ai_jobs.SETTLE_ATTEMPTS):
+                    run_ticks(self.store)
+                    self.assertEqual(self.job(jid)['status'], 'collecting', f'still retrying after {attempt} failed attempt(s)')
+                    self.assertEqual([r['state'] for r in self.reqs(jid) if r['custom_id'] == bad], ['pending'])
+                self.assertGreater(ai.month_usage(self.store)['jobsReservedUsd'], 0)
+                run_ticks(self.store)
+        job = self.job(jid)
+        self.assertEqual(job['status'], 'done')
+        row = next(r for r in self.reqs(jid) if r['custom_id'] == bad)
+        self.assertEqual((row['state'], row['outcome']), ('done', 'errored'))
+        call = next(c for c in self.calls() if c['id'] == row['call_id'])
+        self.assertEqual((call['outcome'], call['job_id']), ('errored', jid))
+        self.assertAlmostEqual(call['cost_usd'], row['est_usd'], places=9)  # it succeeded at Anthropic, so it was billed: the worst case is counted
+        self.assertEqual(ai.month_usage(self.store)['jobsReservedUsd'], 0)
+        self.assertEqual(sum(1 for r in self.reqs(jid) if r['outcome'] == 'ok'), n - 1)
+        self.assertTrue(self.audited('ai.job_settle_failed'))
+
+    def test_many_results_that_fail_to_settle_are_given_up_together(self):
+        # each tick tries every result, so a run whose results all fail is given up after SETTLE_ATTEMPTS ticks, not that many per result
+        with fake_ai() as fake, mock.patch.object(F, 'CLASSIFY_CHUNK', 1):
+            jid, remote = self.go(fake)
+            self.assertGreater(len(self.reqs(jid)), 2)
+            self.finish(fake, remote)
+
+            def settle(*a):
+                raise RuntimeError('boom')
+            with mock.patch.object(ai_jobs, '_settle_result', settle), mock.patch('traceback.print_exc'):
+                run_ticks(self.store, ai_jobs.SETTLE_ATTEMPTS)
+        self.assertEqual(self.job(jid)['status'], 'done')
+        self.assertEqual({(r['state'], r['outcome']) for r in self.reqs(jid)}, {('done', 'errored')})
+        self.assertEqual(ai.month_usage(self.store)['jobsReservedUsd'], 0)
+
+    def test_a_run_without_an_expiry_still_reaches_the_give_up_path(self):
+        with fake_ai() as fake:
+            jid, remote = self.go(fake)
+            fake.retrieve_raises = APIConnectionError('down')
+            with self.store.db() as c:
+                c.execute("UPDATE ai_jobs SET poll_errors=9, expires_at=NULL, created_at='2026-01-01T00:00:00.000Z' WHERE id=?", (jid,))
+            run_ticks(self.store)
+            self.assertEqual(self.job(jid)['status'], 'failed')
+            self.assertEqual(ai.month_usage(self.store)['jobsReservedUsd'], 0)
+            jid2, _ = self.go(fake)
+            with self.store.db() as c:  # created an hour ago: within the 25-hour fallback, so it keeps trying
+                c.execute("UPDATE ai_jobs SET poll_errors=9, expires_at=NULL, created_at=? WHERE id=?", (ai_jobs._ago_stamp(3600), jid2))
+            run_ticks(self.store)
+            self.assertEqual(self.job(jid2)['status'], 'running')
+
+    def test_daily_run_limit_holds_under_concurrent_starts(self):
+        features = ('classify', 'describe', 'glossary')
+        self.patch('c_dob', description='')
+        with fake_ai():
+            for f in features:  # each has something to do, so only the daily limit can stop it
+                self.assertTrue(self.start(feature=f, dry=True)[1].get('ok'), f)
+        out, barrier = [], threading.Barrier(len(features))
+        real = F.plan_bulk
+
+        def slow_plan(*a, **k):
+            time.sleep(0.2)  # every start passes the early check before any of them reserves
+            return real(*a, **k)
+
+        def worker(f):
+            barrier.wait()
+            out.append(self.start(feature=f))
+        with mock.patch.dict(os.environ, {'CAIRN_AI_JOBS_PER_DAY': '1'}), mock.patch.object(F, 'plan_bulk', slow_plan), fake_ai():
+            ts = [threading.Thread(target=worker, args=(f,)) for f in features]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual(sorted(code for code, _ in out), [200, 200, 202])
+        self.assertEqual(sorted(b.get('outcome', 'started') for _, b in out), ['jobs_per_day', 'jobs_per_day', 'started'])
+        with self.store.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM ai_jobs').fetchone()[0], 1)
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -637,4 +727,3 @@ class ReviewFixes(JobBase):
             tok = ai._reserve(self.store, 0.001, cap)
         self.assertFalse(state['armed'])
         self.assertIsNone(tok, 'a settle between two reads let a call past the cap')
-

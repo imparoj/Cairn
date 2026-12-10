@@ -102,6 +102,13 @@ class Classify(AiBase):
                 self.assertEqual(body['invalid'], 1)
         self.assertEqual(self.suggs(), [])
 
+    def test_public_is_invalid_even_past_the_two_label_limit(self):
+        for labels in (['PII', 'Financial', 'Public'], ['PII', 'PII', 'Sensitive', 'Secret']):
+            with self.subTest(labels=labels), fake_ai(classify_answer({'ref': 'c1', 'labels': labels})):
+                body = suggest(self.store, TOM, 'c_dob', 'classify')[1]
+                self.assertEqual((body['created'], body['invalid']), ([], 1))
+        self.assertEqual(self.suggs(), [])
+
     def test_low_confidence_is_skipped(self):
         with fake_ai(classify_answer({'ref': 'c1', 'labels': ['PII'], 'confidence': 0.3})):
             body = suggest(self.store, TOM, 'c_dob', 'classify')[1]
@@ -376,6 +383,13 @@ class Rules(AiBase):
         out = self.v(check={'kind': 'unique', 'sql': 'DROP TABLE x', 'column': None, 'extra': 1}, owner='u9')
         self.assertEqual(out, {'name': 'Ok', 'dimension': 'Validity', 'threshold': 98, 'check': {'kind': 'unique'}})
 
+    def test_range_bounds_allow_no_trailing_newline(self):
+        for bound in ('5\n', '2020-01-31\n', 'today\n', 'today-7d\n', '-1.5\n'):
+            with self.subTest(bound=bound), self.assertRaises(ValueError):
+                self.v(check={'kind': 'range', 'min': bound})
+        for bound in ('5', '2020-01-31', 'today', 'today-7d', '-1.5'):
+            self.assertEqual(self.v(check={'kind': 'range', 'min': bound})['check']['min'], bound)
+
     def test_a_table_freshness_column_must_be_a_contained_column(self):
         out = self.v('tb_fact', check={'kind': 'freshness', 'hours': 24, 'column': 'order_date'})
         self.assertEqual(out['check']['column'], 'order_date')
@@ -429,6 +443,20 @@ class SuggestionBehaviour(AiBase):
         self.assertEqual(self.decide(TOM, s['id'])['result'], 'denied')
         self.assertEqual(len(suggestions.visible(self.store, CHECK, MARCUS, rows)), 1)
         self.assertEqual(self.decide(MARCUS, s['id'])['result'], 'accepted')
+
+    def test_freshness_idea_naming_a_pii_column_is_for_stewards(self):
+        self.patch('c_dob', classifications=['PII'])
+        fresh = lambda col: self.rule(name=f'Fresh on {col}', dimension='Timeliness', check={'kind': 'freshness', 'hours': 24, 'column': col})
+        s = self.mk('tb_cust', 'rule', fresh('date_of_birth'), feature='rules')
+        self.assertEqual(s['proposed']['check'], {'kind': 'freshness', 'hours': 24, 'column': 'date_of_birth'})
+        rows = [r for r in self.suggs() if r['id'] == s['id']]
+        self.assertEqual(suggestions.visible(self.store, CHECK, TOM, rows), [])
+        self.assertEqual(suggestions.count_pending(self.store, CHECK, TOM), (0, False))
+        self.assertEqual(self.decide(TOM, s['id'])['result'], 'denied')
+        self.assertEqual(len(suggestions.visible(self.store, CHECK, MARCUS, rows)), 1)
+        self.assertEqual(self.decide(MARCUS, s['id'])['result'], 'accepted')
+        other = self.mk('tb_fact', 'rule', fresh('order_date'), feature='rules')  # not personal data: editors keep it
+        self.assertEqual(self.decide(TOM, other['id'])['result'], 'accepted')
 
     def test_stale_rule_value_check_on_pii_stays_hidden_from_editors(self):
         # Stale suggestions are shown so they can be dismissed, but a stale rule idea still shows its pattern; on personal data that

@@ -242,6 +242,23 @@ class Budget(Base):
         u = FakeUsage(1000, 500, cache_read_input_tokens=1000, cache_creation_input_tokens=1000)
         self.assertAlmostEqual(ai.cost_usd('claude-sonnet-5-5', u), 0.007 + 0.0001 + 0.0025)  # Sonnet cache reads are 0.05x input
 
+    def test_estimate_counts_cjk_and_emoji_as_a_token_each_and_ascii_as_before(self):
+        self.assertEqual(ai.estimate_tokens('ab' * 50), 50)  # ASCII: 2 characters a token, as before
+        self.assertEqual(ai.estimate_tokens('a' * 7), 3)
+        self.assertEqual(ai.estimate_tokens('\u6f22' * 40 + '\U0001f600' * 10 + 'ab' * 5), 55)
+        for text in ('\u6f22\u5b57' * 1500, '\U0001f600' * 3000, 'plain ascii text ' * 200):
+            with self.subTest(text=text[:4]):
+                msgs = [{'role': 'user', 'content': text}]
+                p = ai.prepare(self.store, feature='ask', system='You help.', messages=msgs)
+                sent = json.dumps(p.params['system'], ensure_ascii=False) + json.dumps(msgs, ensure_ascii=False)
+                tokens = sum(1 for ch in sent if ord(ch) > 127) + sum(1 for ch in sent if ord(ch) <= 127) // 2
+                self.assertGreaterEqual(tokens, len(text) if ord(text[0]) > 127 else len(text) // 2)
+                real = ai.cost_usd(p.model, FakeUsage(0, p.params['max_tokens'], cache_creation_input_tokens=tokens, cache_5m=tokens))
+                self.assertGreaterEqual(p.est_usd, real, 'one token for each non-ASCII character is covered')
+        ascii_only = ai.prepare(self.store, feature='ask', system='You help.', messages=[{'role': 'user', 'content': 'hello there'}])
+        if all(ord(ch) <= 127 for ch in json.dumps(ascii_only.params['system'], ensure_ascii=False)):
+            self.assertAlmostEqual(ascii_only.est_usd, ai.estimate_max_usd(ascii_only.model, ascii_only.prompt_chars, ascii_only.params['max_tokens'], True, ttl='5m'))
+
     def test_haiku_cache_read_price(self):
         self.assertAlmostEqual(ai.cost_usd('claude-haiku-5-5', FakeUsage(0, 0, cache_read_input_tokens=1_000_000)), 0.01)
         self.assertAlmostEqual(ai.cost_usd('claude-opus-5-5', FakeUsage(0, 0, cache_read_input_tokens=1_000_000)), 0.20)

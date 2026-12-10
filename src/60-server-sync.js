@@ -76,6 +76,7 @@
     API.chain = API.chain.then(async () => {
       let res;
       try { res = await api('GET', '/api/changes?since=' + API.rev); } catch (e) { if (e.status !== 401) setSaved('Offline — retrying…', 'bad'); return; }
+      if (res.suggestions !== undefined && res.suggestions !== AIS.ver) { AIS.ver = res.suggestions; aiLoadCount(); }  // a suggestion was made or decided
       if (res.rev === API.rev) return;
       const got = mergeChanges(res.changes, res.revs || {});
       API.rev = res.rev;

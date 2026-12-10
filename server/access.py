@@ -250,6 +250,35 @@ def target_sensitive(asset_id, assets, contains):
     return False
 
 
+def columns_read(asset_id, column, assets, contains, parents=None):
+    """The catalogued assets whose values a quality check on this asset reads (see sources.rule_target). With no column named, a
+    column's check reads that column, and a table's reads none (freshness then reads its load time). A named column is read from the
+    asset's table: the table itself, or for a column the tables that contain it. It is looked for among their columns by source column
+    or name; when the catalog knows none of that name, the tables as a whole stand for it."""
+    a = assets.get(asset_id) or {}
+    is_column = a.get('type') == 'Column' or bool((a.get('source') or {}).get('column'))
+    if not isinstance(column, str) or not column:
+        return [asset_id] if is_column else []
+    if is_column:
+        if parents is None:
+            parents = {}
+            for p, kids in contains.items():
+                for k in kids:
+                    parents.setdefault(k, []).append(p)
+        tables = parents.get(asset_id) or [asset_id]
+    else:
+        tables = [asset_id]
+    leaf = lambda x: ((x.get('source') or {}).get('column'), (x.get('name') or '').rsplit('.', 1)[-1])
+    found = [x for x in dict.fromkeys([asset_id] + [k for t in tables for k in contains.get(t, [])])
+             if (assets.get(x) or {}).get('type') == 'Column' and column in leaf(assets[x])]
+    return found or list(tables)
+
+
+def check_reads_personal(asset_id, column, assets, contains, parents=None):
+    """Does a value check on this asset (reading `column`, if named) look at personal or sensitive data?"""
+    return target_sensitive(asset_id, assets, contains) or any(target_sensitive(x, assets, contains) for x in columns_read(asset_id, column, assets, contains, parents))
+
+
 def active_steps(steps, sensitive):
     """Indexes of the steps that run. A step for personal data only is skipped without any; at least the first step always runs."""
     act = [i for i, s in enumerate(steps) if not (s.get('onlyIfSensitive') and not sensitive)]

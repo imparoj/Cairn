@@ -1088,7 +1088,8 @@ def run_quality(store, base_dir, actor, rule_ids=None):
                 if cid not in open_srcs:
                     open_srcs[cid] = open_source(conns[cid], base_dir)
                 a0 = assets.get(r['assetId']) or {}
-                sens = access.target_sensitive(r['assetId'], assets, contains) or bool(SENSITIVE_NAME.search(spec.get('column') or ''))  # no samples of personal data
+                col = spec.get('column') if isinstance(spec.get('column'), str) else None
+                sens = access.check_reads_personal(r['assetId'], col, assets, contains) or bool(SENSITIVE_NAME.search(col or ''))  # no samples of personal data
                 res = run_check(open_srcs[cid], table, spec, sensitive=sens)
             except Exception as e:
                 msg = check_error_message(e, spec.get('kind'))  # never the exception's own text: it can quote values from the data
